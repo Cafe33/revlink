@@ -1,0 +1,365 @@
+package main
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
+	"net/netip"
+	"os"
+
+	"path/filepath"
+
+	"strconv"
+
+	"time"
+)
+
+func freshBase() (int, error) {
+	for range 64 {
+		var b [2]byte
+		if _, e := rand.Read(b[:]); e != nil {
+			return 0, e
+		}
+		base := 10000 + ((int(b[0])<<8 | int(b[1])) % 55533)
+		ok := true
+		for i := 0; i <= 3; i++ {
+			addr := "0.0.0.0:" + strconv.Itoa(base+i)
+			if i <= 1 {
+				l, e := net.Listen("tcp4", addr)
+				if e != nil {
+					ok = false
+					break
+				}
+				l.Close()
+			}
+			if i > 0 {
+				u, e := net.ListenPacket("udp4", addr)
+				if e != nil {
+					ok = false
+					break
+				}
+				u.Close()
+			}
+		}
+		if ok {
+			return base, nil
+		}
+	}
+	return 0, errors.New("no available port block")
+}
+func showCode(p pair) {
+	if p.cloud() {
+		fmt.Println(p.encode())
+		return
+	} else {
+		fmt.Printf("Kharej %s | allow TCP %d-%d and UDP %d-%d from the Iran peer only.\n", p.IP, p.Base, p.Base+1, p.Base+1, p.Base+3)
+	}
+	fmt.Println("Private pairing code. Share only with your Iran server. Expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
+	if p.Iran != "" {
+		fmt.Printf("  Iran return TCP %d / Link %d / Balancer blocks %d-%d (peer only)\n", p.Base, p.Base+1, p.Base+1, p.Base+11)
+	}
+	fmt.Println(p.encode())
+}
+func createAgent() error           { return createAgentFor(false) }
+func createAgentFor(cf bool) error { return createFor(cf, "") }
+func (m *menuReader) createUnified() error {
+	for {
+		ip, e := m.read("  Iran public IPv4: ")
+		if e != nil {
+			return e
+		}
+		if publicIran(ip) {
+			return createFor(false, ip)
+		}
+		fmt.Println("  Enter a public IPv4 without port")
+	}
+}
+func createFor(cf bool, iran string) error {
+	host, e := localRoute()
+	if e != nil {
+		return e
+	}
+	ip := os.Getenv("REVLINK_PUBLIC_IP")
+	if ip == "" {
+		ip = host
+	}
+	parsed, e := netip.ParseAddr(ip)
+	if !cf && (e != nil || !goodIP(ip) || parsed.IsPrivate()) {
+		return errors.New("NAT or unknown public IP. Set REVLINK_PUBLIC_IP to the server public IPv4 when opening this menu")
+	}
+	base := 443
+	if cf {
+		host = "127.0.0.1"
+		ip = ""
+	} else {
+		if iran != "" {
+			base, e = freshBlock()
+		} else {
+			base, e = freshBase()
+		}
+		if e != nil {
+			return e
+		}
+	}
+	item, e := newRecord("portal", ip+":"+strconv.Itoa(base))
+	if e != nil {
+		return e
+	}
+	if cf {
+		item.Endpoint = "Cloudflare:443"
+	}
+	item.Kind = "Kharej"
+	item.Transport = "pending"
+	folder := filepath.Join(stateRoot, item.Name)
+	keys := filepath.Join(folder, "keys")
+	if e = os.Mkdir(folder, 0700); e != nil {
+		return e
+	}
+	keep := false
+	defer func() {
+		if !keep {
+			removeCreatedFiles(item.Name)
+		}
+	}()
+	if e = initKeys([]string{"--dir", keys}); e != nil {
+		return e
+	}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false}
+	if iran != "" {
+		if ip == iran {
+			return errors.New("Iran and Kharej must differ")
+		}
+		p.Iran = iran
+	}
+	if e = persist(filepath.Join(folder, "pair.json"), p); e != nil {
+		return e
+	}
+	if e = os.WriteFile(filepath.Join(folder, "local-ip"), []byte(host), 0600); e != nil {
+		return e
+	}
+	keep = true
+	if e = installUnit(item, []string{"agent", "--dir", folder}); e != nil {
+		return e
+	}
+	showCode(p)
+	return nil
+}
+func displayState(r record) record {
+	if r.Entry {
+		return r
+	}
+	var s selection
+	if json.Unmarshal([]byte(readText(filepath.Join(stateRoot, r.Name, "selected.json"))), &s) == nil {
+		r.Transport = direction(s.Reverse) + " " + label(s.Mode)
+		if s.Mode == "balance" {
+			r.Transport = "Balancer"
+		}
+		r.Kind = "Kharej " + formatPorts(s.Ports)
+		if s.Edge > 0 {
+			r.Endpoint = net.JoinHostPort(s.SNI, strconv.Itoa(s.Edge))
+		} else if cloudMode(s.Mode) && s.SNI != "" {
+			r.Endpoint = s.SNI + ":443"
+		}
+		r.Endpoint = "paired " + r.Endpoint
+	}
+	return r
+}
+func (m *menuReader) pending() error {
+	items, e := records()
+	if e != nil {
+		return e
+	}
+	var active []pair
+	var labels []string
+	for _, r := range items {
+		if r.Entry || displayState(r).Transport != "pending" || serviceStatus(r.Name+".service") != "active" {
+			continue
+		}
+		var p pair
+		if json.Unmarshal([]byte(readText(filepath.Join(stateRoot, r.Name, "pair.json"))), &p) == nil && p.Until > time.Now().Unix() {
+			active = append(active, p)
+			labels = append(labels, r.Name)
+		}
+	}
+	if len(active) == 0 {
+		return errors.New("no pending Kharej codes")
+	}
+	i, e := m.choice("Reveal private pairing code", append(labels, "Back")...)
+	if e == nil && i <= len(active) {
+		showCode(active[i-1])
+	}
+	return e
+}
+func printRow(s sample) {
+	fmt.Printf("%-8s %-12s %8.2f ms %10.1f %10.1f %9.1f\n", direction(s.Reverse), label(s.Mode), s.RTT, s.Down, s.Up, s.score())
+}
+func pretty(s sample) string { return direction(s.Reverse) + " / " + label(s.Mode) }
+func (m *menuReader) joinAgent() error {
+	input, e := m.read("Private RV42 code: ")
+	if e != nil {
+		return e
+	}
+	p, e := decodePair(input)
+	if e != nil {
+		return e
+	}
+	name := ""
+	for {
+		raw, err := m.read("  Cloudflare domain: ")
+		if err != nil {
+			return err
+		}
+		if raw == "" && !p.cloud() {
+			break
+		}
+		name, err = domain(raw)
+		if err == nil {
+			break
+		}
+		fmt.Println("  Hostname only, e.g. tunnel.example.com")
+	}
+	if p.cloud() {
+		if p.IP != "" && name != p.IP {
+			return errors.New("domain mismatch")
+		}
+		p.IP = name
+	}
+	if e = p.begin(); e != nil {
+		return fmt.Errorf("pairing: %w", e)
+	}
+	chosen, yes, e := p.ranking(m, name)
+	if e != nil || !yes {
+		return e
+	}
+	prompt := "Customer TCP ports (6009,6010,443): "
+	if p.cloud() {
+		prompt = "Customer TCP ports (6009,6010, port 443 reserved): "
+	}
+	for {
+		raw, e := m.read(prompt)
+		if e != nil {
+			return e
+		}
+		ports, e := parsePorts(raw)
+		if e != nil || len(ports) == 0 {
+			fmt.Println("Enter unique ports 1-65535.")
+			continue
+		}
+		ok := true
+		for _, port := range ports {
+			if p.reserved(port) {
+				fmt.Println("Reserved for this link:", port)
+				ok = false
+				break
+			}
+			l, e := net.Listen("tcp4", fmt.Sprintf("0.0.0.0:%d", port))
+			if e != nil {
+				fmt.Println(e)
+				ok = false
+				break
+			}
+			l.Close()
+		}
+		if !ok {
+			continue
+		}
+		if len(chosen.Picks) > 0 {
+			return installGroup(p, chosen.Picks, ports)
+		}
+		return attach(p, selection{Mode: chosen.Mode, SNI: chosen.Name, Edge: chosen.Edge, Ports: ports, Reverse: chosen.Reverse}, chosen.Name)
+	}
+}
+func attach(p pair, s selection, name string) error {
+	secret := make([]byte, 32)
+	if _, err := rand.Read(secret); err != nil {
+		return err
+	}
+	s.Session = base64.RawURLEncoding.EncodeToString(secret)
+	if nativeLink(s.Mode) {
+		p.GRE, _, _, _ = greEnds(p.Pin)
+	}
+	peer := p.addr(s.Mode)
+	if s.Edge > 0 {
+		peer = net.JoinHostPort(name, strconv.Itoa(s.Edge))
+	}
+	if s.Reverse {
+		peer = p.reverseAddr(s.Mode)
+	}
+	r, e := newRecord("bridge", peer)
+	if e != nil {
+		return e
+	}
+	r.Entry = true
+	r.Reverse = s.Reverse
+	r.Kind = "Iran " + formatPorts(s.Ports)
+	r.Transport = direction(s.Reverse) + " " + label(s.Mode)
+	if s.Mode == "balance" {
+		r.Transport = "Balancer"
+	}
+	r.Wire = s.Mode
+	r.Hostname = name
+	root := filepath.Join(stateRoot, r.Name)
+	keys := filepath.Join(root, "keys")
+	if e = os.Mkdir(root, 0700); e != nil {
+		return e
+	}
+	if s.Reverse {
+		if e = initKeys([]string{"--dir", keys, "--sni", name}); e != nil {
+			removeCreatedFiles(r.Name)
+			return e
+		}
+		s.Pin = readText(filepath.Join(keys, "pin.txt"))
+		s.SNI = name
+		s.Session = readText(filepath.Join(keys, "token"))
+	} else {
+		if e = os.Mkdir(keys, 0700); e != nil {
+			removeCreatedFiles(r.Name)
+			return e
+		}
+		for file, v := range map[string]string{"pin.txt": p.Pin, "token": s.Session} {
+			if e = os.WriteFile(filepath.Join(keys, file), []byte(v+"\n"), 0600); e != nil {
+				removeCreatedFiles(r.Name)
+				return e
+			}
+		}
+	}
+	args := []string{"direct-client", "--paired", "--dir", keys, "--connect", peer, "--ports", formatPorts(s.Ports), "--transport", s.Mode, "--control", filepath.Join(root, "speed.sock")}
+	if name != "" {
+		args = append(args, "--sni", name)
+	}
+	if s.Reverse {
+		args = []string{"portal", "--dir", keys, "--link", peer, "--ports", formatPorts(s.Ports), "--bind", "0.0.0.0", "--transport", s.Mode, "--control", filepath.Join(root, "speed.sock")}
+		if s.Mode == "reality" {
+			args = append(args, "--reality-sni", name)
+		}
+	}
+	if nativeLink(s.Mode) {
+		file := filepath.Join(root, "entry.json")
+		if e = persist(file, startData{p.IP, p.Pin, s.Mode, args}); e != nil {
+			removeCreatedFiles(r.Name)
+			return e
+		}
+		args = []string{"entry", file}
+	}
+	if e = installUnit(r, args); e != nil {
+		return e
+	}
+	if e = p.call(s); e != nil {
+		return fmt.Errorf("final activation not confirmed: %w. Check status on both hosts. If Kharej is pending remove only the new Iran entry and retry", e)
+	}
+	var testErr error
+	if s.Reverse {
+		_, testErr = socketMeasure(filepath.Join(root, "speed.sock"), s.Mode, 0)
+	} else {
+		_, testErr = measure(context.Background(), s.Mode, peer, name, p.Pin, secret, 0)
+	}
+	if testErr != nil {
+		return fmt.Errorf("services installed but final RTT check failed: %w", testErr)
+	}
+	fmt.Printf("Connected %s | public TCP %s | link %s. Restrict admin ports by firewall.\n", r.Transport, formatPorts(s.Ports), peer)
+	return nil
+}

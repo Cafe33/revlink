@@ -1,0 +1,232 @@
+package main
+
+import (
+	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"crypto/subtle"
+	"crypto/tls"
+	"encoding/binary"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"sort"
+	"time"
+)
+
+func linkProof(c net.Conn, mode string, key []byte) []byte {
+	if mode != "bound" {
+		return key
+	}
+	t, ok := c.(*tls.Conn)
+	if !ok {
+		return nil
+	}
+	state := t.ConnectionState()
+	binding, e := state.ExportKeyingMaterial("EXPORTER-RevLink42", nil, 32)
+	if e != nil {
+		return nil
+	}
+	mac := hmac.New(sha256.New, key)
+	mac.Write(binding)
+	return mac.Sum(nil)
+}
+func clientTLS(pin, name string) tls.Dialer {
+	return tls.Dialer{NetDialer: &net.Dialer{Timeout: 4 * time.Second}, Config: &tls.Config{
+		MinVersion: tls.VersionTLS13, ServerName: name, InsecureSkipVerify: true,
+		VerifyConnection: func(s tls.ConnectionState) error {
+			if len(s.PeerCertificates) < 1 {
+				return errors.New("certificate missing")
+			}
+			x := s.PeerCertificates[0]
+			sum := sha256.Sum256(x.Raw)
+			want, e := hex.DecodeString(pin)
+			if e != nil || subtle.ConstantTimeCompare(want, sum[:]) != 1 || time.Now().Before(x.NotBefore) || time.Now().After(x.NotAfter) {
+				return errors.New("certificate pin or date invalid")
+			}
+			return nil
+		}}}
+}
+
+type sample struct {
+	Reverse       bool
+	Mode, Path    string
+	RTT, Down, Up float64
+	Jitter        float64
+	Name          string
+	Edge          int
+	Picks         []sample
+}
+
+func (s sample) score() float64 {
+	if s.Down <= 0 || s.Up <= 0 {
+		return 0
+	}
+	return 2 / (1/s.Down + 1/s.Up) / (1 + (s.RTT+2*s.Jitter)/150)
+}
+func label(m string) string {
+	switch m {
+	case "game":
+		return "Game KCP"
+	case "cf-ws":
+		return "CF WSS"
+	case "cf-grpc":
+		return "CF gRPC"
+	case "balance":
+		return "Balancer"
+	case "tcp":
+		return "TCP/TLS"
+	case "https":
+		return "HTTPS/H2"
+	case "bound":
+		return "TLS-Bound"
+	case "reality":
+		return "REALITY"
+	case "grpc":
+		return "gRPC/TLS"
+	case "ipip":
+		return "IPIP + TLS"
+	case "gre":
+		return "GRE + TLS"
+	}
+	return m
+}
+func batchLimit(ticks byte) int {
+	if ticks == 60 {
+		return 16384
+	}
+	return 2048
+}
+func sendBatch(c net.Conn, ticks byte) error {
+	d := time.Duration(ticks) * 100 * time.Millisecond
+	block := make([]byte, 65537)
+	block[0] = 1
+	end := time.Now().Add(d)
+	for n := 0; n < batchLimit(ticks) && time.Now().Before(end); n++ {
+		if _, e := c.Write(block); e != nil {
+			return e
+		}
+	}
+	return putByte(c, 0)
+}
+func receiveBatch(c net.Conn, ticks byte) (float64, error) {
+	buf := make([]byte, 65536)
+	t := time.Now()
+	for n := 0; n <= batchLimit(ticks); n++ {
+		b, e := readByte(c)
+		if e != nil {
+			return 0, e
+		}
+		if b == 0 && n > 0 {
+			return float64(n) * 65536 * 8 / 1e6 / time.Since(t).Seconds(), nil
+		}
+		if b != 1 {
+			return 0, errors.New("bad probe frame")
+		}
+		if _, e = io.ReadFull(c, buf); e != nil {
+			return 0, e
+		}
+	}
+	return 0, errors.New("probe limit")
+}
+func serveSample(c net.Conn, m string) {
+	select {
+	case speedSlots <- struct{}{}:
+		defer func() { <-speedSlots }()
+	default:
+		return
+	}
+	serveSampleBody(c, m)
+}
+func serveSampleBody(c net.Conn, m string) {
+	c.SetDeadline(time.Now().Add(22 * time.Second))
+	if putByte(c, 0) != nil {
+		return
+	}
+	for i := 0; i < 3; i++ {
+		v, e := readByte(c)
+		if e != nil || putByte(c, v) != nil {
+			return
+		}
+	}
+	ms, e := readByte(c)
+	if e != nil || ms < 1 || ms > 30 && ms != 60 {
+		return
+	}
+	if sendBatch(c, ms) != nil {
+		return
+	}
+	if v, e := readByte(c); e != nil || v != 9 || putByte(c, 9) != nil {
+		return
+	}
+	rate, e := receiveBatch(c, ms)
+	if e == nil {
+		binary.Write(c, binary.BigEndian, rate)
+	}
+}
+func measure(ctx context.Context, m, addr, name, pin string, key []byte, ticks byte) (sample, error) {
+	ctx, cancel := context.WithTimeout(ctx, 26*time.Second)
+	defer cancel()
+	r := sample{Mode: m, Path: label(m)}
+	d, e := newLinkDialer(ctx, m, addr, clientTLS(pin, name), key)
+	if e != nil {
+		return r, e
+	}
+	c, e := d.DialContext(ctx, "tcp", addr)
+	if e != nil {
+		return r, e
+	}
+	defer c.Close()
+	c.SetDeadline(time.Now().Add(21 * time.Second))
+	if _, e = c.Write(append(append([]byte{}, linkProof(c, m, key)...), 84)); e != nil {
+		return r, e
+	}
+	return exchange(c, r, ticks)
+}
+func exchange(c net.Conn, r sample, ticks byte) (sample, error) {
+	_, e := readByte(c)
+	if e != nil {
+		return r, e
+	}
+	a := []float64{}
+	for i := byte(1); i <= 3; i++ {
+		t := time.Now()
+		if e = putByte(c, i); e != nil {
+			return r, e
+		}
+		v, e := readByte(c)
+		if e != nil || v != i {
+			return r, fmt.Errorf("echo failed: %v", e)
+		}
+		a = append(a, float64(time.Since(t).Microseconds())/1000)
+	}
+	for i := 1; i < len(a); i++ {
+		r.Jitter += max(a[i]-a[i-1], a[i-1]-a[i])
+	}
+	r.Jitter /= float64(len(a) - 1)
+	sort.Float64s(a)
+	r.RTT = a[1]
+	if ticks == 0 {
+		return r, nil
+	}
+	if e = putByte(c, ticks); e != nil {
+		return r, e
+	}
+	r.Down, e = receiveBatch(c, ticks)
+	if e != nil {
+		return r, e
+	}
+	if e = putByte(c, 9); e != nil {
+		return r, e
+	}
+	if v, e := readByte(c); e != nil || v != 9 {
+		return r, errors.New("upload not ready")
+	}
+	if e = sendBatch(c, ticks); e != nil {
+		return r, e
+	}
+	e = binary.Read(c, binary.BigEndian, &r.Up)
+	return r, e
+}

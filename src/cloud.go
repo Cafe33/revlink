@@ -1,0 +1,414 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/gorilla/websocket"
+	"net"
+	"net/http"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"strings"
+
+	"sync"
+	"time"
+)
+
+func cloudMode(m string) bool { return m == "cf-ws" || m == "cf-grpc" }
+func (p pair) cloud() bool    { return net.ParseIP(p.IP) == nil }
+func (p pair) reserved(port int) bool {
+	if p.cloud() {
+		if p.Iran != "" {
+			return false
+		}
+		return port == 443
+	}
+	if p.Iran != "" {
+		return port >= p.Base && port <= p.Base+11
+	}
+	return port >= p.Base && port <= p.Base+3
+}
+func domain(s string) (string, error) {
+	n, e := normalizeSNI(s)
+	if e != nil || n == "" {
+		return "", errors.New("enter a hostname without scheme, path or port")
+	}
+	return n, nil
+}
+
+// Snapshot of https://www.cloudflare.com/ips-v4 and /ips-v6.
+var edgeNets = func() []netip.Prefix {
+	var out []netip.Prefix
+	for _, s := range strings.Fields("173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32") {
+		out = append(out, netip.MustParsePrefix(s))
+	}
+	return out
+}()
+
+func edgeAddr(a string) bool {
+	addr, e := netip.ParseAddrPort(a)
+	if e != nil {
+		return false
+	}
+	for _, p := range edgeNets {
+		if p.Contains(addr.Addr().Unmap()) {
+			return true
+		}
+	}
+	return false
+}
+
+type cfKey struct{}
+type edgeQueue struct {
+	in   chan net.Conn
+	done chan struct{}
+	once sync.Once
+}
+
+func newQueue() *edgeQueue { return &edgeQueue{in: make(chan net.Conn), done: make(chan struct{})} }
+func (q *edgeQueue) Accept() (net.Conn, error) {
+	select {
+	case <-q.done:
+		return nil, net.ErrClosed
+	case c := <-q.in:
+		return c, nil
+	}
+}
+func (q *edgeQueue) Close() error   { q.once.Do(func() { close(q.done) }); return nil }
+func (q *edgeQueue) Addr() net.Addr { return &net.TCPAddr{Port: 443} }
+func (q *edgeQueue) deliver(c net.Conn) bool {
+	select {
+	case <-q.done:
+	case q.in <- c:
+		return true
+	case <-time.After(2 * time.Second):
+	}
+	c.Close()
+	return false
+}
+
+type edgeHub struct {
+	name    string
+	control *edgeQueue
+	mu      sync.Mutex
+	data    *edgeQueue
+	mode    string
+	slots   chan struct{}
+}
+
+func newHub(name string) *edgeHub {
+	return &edgeHub{name: name, control: newQueue(), slots: make(chan struct{}, 1024)}
+}
+func (h *edgeHub) listen(ctx context.Context, mode string, cfg *tls.Config) net.Listener {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	q := newQueue()
+	h.data = q
+	h.mode = mode
+	context.AfterFunc(ctx, func() { q.Close() })
+	return tls.NewListener(q, cfg)
+}
+func (h *edgeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	host := r.Host
+	if h, _, e := net.SplitHostPort(host); e == nil {
+		host = h
+	}
+	name, err := domain(host)
+	if err != nil || r.TLS == nil || !strings.EqualFold(r.TLS.ServerName, name) || !h.allowed(name) {
+		http.NotFound(w, r)
+		return
+	}
+	select {
+	case h.slots <- struct{}{}:
+		defer func() { <-h.slots }()
+	default:
+		http.Error(w, "busy", 503)
+		return
+	}
+	path := r.URL.Path
+	grpc := path == rpcPath || path == rpcPair
+	control := path == rpcPair || path == "/pair"
+	if !control && !grpc && path != "/link" {
+		http.NotFound(w, r)
+		return
+	}
+	q := h.control
+	if !control {
+		h.mu.Lock()
+		q = h.data
+		mode := h.mode
+		h.mu.Unlock()
+		if q == nil || grpc != (mode == "cf-grpc") {
+			http.NotFound(w, r)
+			return
+		}
+	}
+	select {
+	case <-q.done:
+		http.NotFound(w, r)
+		return
+	default:
+	}
+	deliver := func(c net.Conn) bool {
+		if control {
+			c = &namedEdge{c, name}
+		}
+		return q.deliver(c)
+	}
+	if !grpc {
+		u := websocket.Upgrader{WriteBufferPool: &wsPool, WriteBufferSize: 32768, HandshakeTimeout: 5 * time.Second}
+		ws, e := u.Upgrade(w, r, nil)
+		if e == nil {
+			deliver(wrapWS(ws))
+		}
+		return
+	}
+	if r.ProtoMajor != 2 || r.Method != "POST" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
+		http.Error(w, "gRPC requires HTTP/2", 400)
+		return
+	}
+	w.Header().Set("Content-Type", "application/grpc+proto")
+	w.Header().Set("Trailer", "Grpc-Status")
+	defer w.Header().Set("Grpc-Status", "0")
+	w.WriteHeader(200)
+	rc := http.NewResponseController(w)
+	if rc.Flush() != nil {
+		return
+	}
+	a, b := net.Pipe()
+	defer b.Close()
+	stop := context.AfterFunc(r.Context(), func() { b.Close() })
+	defer stop()
+	if !deliver(a) {
+		return
+	}
+	go func() { webCopy(b, &rpcReader{r: r.Body}); b.Close() }()
+	dst := rpcWriter{w}
+	buf := acquireScratch()
+	defer buf.put()
+	for {
+		n, e := b.Read(*buf.p)
+		if n > 0 {
+			rc.SetWriteDeadline(time.Now().Add(20 * time.Second))
+			if _, err := dst.Write((*buf.p)[:n]); err != nil || rc.Flush() != nil {
+				return
+			}
+			rc.SetWriteDeadline(time.Time{})
+			buf.adjust(n)
+		}
+		if e != nil {
+			return
+		}
+	}
+}
+
+const rpcPair = "/revlink.v1.Link/Pair"
+
+type edgeOnly struct{ net.Listener }
+
+func (l edgeOnly) Accept() (net.Conn, error) {
+	for {
+		c, e := l.Listener.Accept()
+		if e != nil {
+			return nil, e
+		}
+		if edgeAddr(c.RemoteAddr().String()) {
+			return c, nil
+		}
+		c.Close()
+	}
+}
+func originCert(name string) (tls.Certificate, error) {
+	folder := "/etc/revlink-v42/cloudflare/" + name
+	c, e := tls.LoadX509KeyPair(folder+"/cert.pem", folder+"/key.pem")
+	if e != nil {
+		return c, e
+	}
+	if c.Leaf == nil || time.Now().Before(c.Leaf.NotBefore) || time.Now().After(c.Leaf.NotAfter) {
+		return c, errors.New("origin certificate invalid or expired")
+	}
+	return c, c.Leaf.VerifyHostname(name)
+}
+
+type namedEdge struct {
+	net.Conn
+	name string
+}
+
+func (h *edgeHub) allowed(n string) bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.name == "" || h.name == n
+}
+func (h *edgeHub) bind(n string) { h.mu.Lock(); h.name = n; h.mu.Unlock() }
+func originName(p pair, root string) (string, error) {
+	if p.IP != "" {
+		return domain(p.IP)
+	}
+	b, e := os.ReadFile(filepath.Join(root, "selected.json"))
+	if os.IsNotExist(e) {
+		return "", nil
+	}
+	if e != nil {
+		return "", e
+	}
+	var s selection
+	if e = json.Unmarshal(b, &s); e != nil {
+		return "", e
+	}
+	return domain(s.SNI)
+}
+func (h *edgeHub) originTLS() *tls.Config {
+	var mu sync.Mutex
+	var cached *tls.Certificate
+	var last string
+	var until time.Time
+	return &tls.Config{MinVersion: tls.VersionTLS12, GetCertificate: func(ch *tls.ClientHelloInfo) (*tls.Certificate, error) {
+		n, e := domain(ch.ServerName)
+		if e != nil || !h.allowed(n) {
+			return nil, errors.New("invalid origin hostname")
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		if cached != nil && n == last && now.Before(until) {
+			return cached, nil
+		}
+		dir := filepath.Join("/etc/revlink-v42/cloudflare", n)
+		_, e = os.Stat(filepath.Join(dir, "cert.pem"))
+		if os.IsNotExist(e) {
+			_, e = os.Stat(filepath.Join(dir, "key.pem"))
+		}
+		var c tls.Certificate
+		if os.IsNotExist(e) {
+			key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+			if err != nil {
+				return nil, err
+			}
+			leaf := &x509.Certificate{NotBefore: now.Add(-time.Hour), NotAfter: now.AddDate(1, 0, 0), DNSNames: []string{n}, KeyUsage: x509.KeyUsageDigitalSignature, ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}}
+			der, err := x509.CreateCertificate(rand.Reader, leaf, leaf, &key.PublicKey, key)
+			if err != nil {
+				return nil, err
+			}
+			c = tls.Certificate{Certificate: [][]byte{der}, PrivateKey: key}
+			c.Leaf, e = x509.ParseCertificate(der)
+		} else if e == nil {
+			c, e = originCert(n)
+		}
+		if e != nil {
+			return nil, e
+		}
+		cached = &c
+		last = n
+		until = now.Add(10 * time.Minute)
+		if c.Leaf.NotAfter.Before(until) {
+			until = c.Leaf.NotAfter
+		}
+		return cached, nil
+	}}
+}
+func serveOrigin(ctx context.Context, p pair, root, host string) error {
+	name, e := originName(p, root)
+	if e != nil {
+		return e
+	}
+	ln, e := net.Listen("tcp", ":443")
+	if e != nil {
+		return e
+	}
+	hub := newHub(name)
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, cfKey{}, hub))
+	defer cancel()
+	srv := &http.Server{Handler: hub, HTTP2: h2Settings(), TLSConfig: hub.originTLS(), ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 90 * time.Second}
+	defer srv.Close()
+	errc := make(chan error, 1)
+	go func() { errc <- srv.ServeTLS(edgeOnly{ln}, "", ""); cancel() }()
+	e = runAgent(ctx, p, root, host)
+	select {
+	case err := <-errc:
+		return err
+	default:
+		return e
+	}
+}
+func cloudSetup() error {
+	l, e := net.Listen("tcp", ":443")
+	if e != nil {
+		return fmt.Errorf("dedicated port 443 required, no service changed: %w", e)
+	}
+	l.Close()
+	return createAgentFor(true)
+}
+func (p pair) controlDial() (net.Conn, error) {
+	base := clientTLS(p.Pin, "")
+	if !p.cloud() {
+		return base.Dial("tcp4", p.addr("control"))
+	}
+	var failures []error
+	for _, m := range []string{"cf-grpc", "cf-ws"} {
+		ctx, cancel := context.WithCancel(context.Background())
+		d, e := newLinkDialer(ctx, m, p.addr(m), base, nil)
+		if e == nil {
+			d.pairing = true
+			var c net.Conn
+			c, e = d.DialContext(ctx, "tcp", p.addr(m))
+			if e == nil {
+				return &edgeControl{Conn: c, cancel: cancel}, nil
+			}
+		}
+		cancel()
+		failures = append(failures, fmt.Errorf("%s pairing: %w", m, e))
+	}
+	return nil, errors.Join(failures...)
+}
+
+type edgeControl struct {
+	net.Conn
+	cancel context.CancelFunc
+}
+
+func (c *edgeControl) Close() error { defer c.cancel(); return c.Conn.Close() }
+func (d *linkDialer) outerTLS() *tls.Config {
+	if cloudMode(d.mode) {
+		return &tls.Config{MinVersion: tls.VersionTLS12, ServerName: d.edgeHost, RootCAs: d.tcp.Config.RootCAs}
+	}
+	return d.tcp.Config.Clone()
+}
+func (d *linkDialer) webDial(ctx context.Context, n, a string) (net.Conn, error) {
+	if !cloudMode(d.mode) {
+		return d.tcp.NetDialer.DialContext(ctx, n, a)
+	}
+	if a != net.JoinHostPort(d.edgeHost, d.edgePort) {
+		return nil, errors.New("invalid edge destination")
+	}
+	if d.edgeConnect != nil {
+		return d.edgeConnect(ctx, n, a)
+	}
+	ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip", d.edgeHost)
+	if e != nil {
+		return nil, e
+	}
+	for _, ip := range ips {
+		addr := net.JoinHostPort(ip.String(), d.edgePort)
+		if !edgeAddr(addr) {
+			continue
+		}
+		conn, err := d.tcp.NetDialer.DialContext(ctx, "tcp", addr)
+		if err == nil {
+			return conn, nil
+		}
+		e = err
+	}
+	if e != nil {
+		return nil, e
+	}
+	return nil, errors.New("no Cloudflare edge address found, check orange cloud DNS")
+}

@@ -1,0 +1,297 @@
+package main
+
+import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+)
+
+var edgePorts = []int{443, 8443, 2053, 2083, 2087, 2096}
+
+func allowedEdge(mode, port string) bool {
+	if mode == "cf-grpc" {
+		return port == "443"
+	}
+	if mode != "cf-ws" {
+		return false
+	}
+	for _, v := range edgePorts {
+		if port == strconv.Itoa(v) {
+			return true
+		}
+	}
+	return false
+}
+func (p pair) launchEdge(ctx context.Context, s selection, root, host string) (*live, error) {
+	if p.cloud() || s.Reverse || !allowedEdge(s.Mode, strconv.Itoa(s.Edge)) {
+		return nil, errors.New("invalid edge route")
+	}
+	n, e := domain(s.SNI)
+	if e != nil {
+		return nil, e
+	}
+	ln, e := net.Listen("tcp", ":"+strconv.Itoa(s.Edge))
+	if e != nil {
+		return nil, e
+	}
+	h := newHub(n)
+	h.control.Close()
+	ctx, cancel := context.WithCancel(context.WithValue(ctx, cfKey{}, h))
+	srv := &http.Server{Handler: h, HTTP2: h2Settings(), TLSConfig: h.originTLS(), ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 90 * time.Second}
+	p.IP = n
+	inner, e := p.runChosen(ctx, s, root, host)
+	if e != nil {
+		cancel()
+		ln.Close()
+		return nil, e
+	}
+	go func() {
+		if e := srv.ServeTLS(edgeOnly{ln}, "", ""); e != nil && !errors.Is(e, http.ErrServerClosed) {
+			log.Println(e)
+			cancel()
+		}
+	}()
+	l := &live{cancel, make(chan error, 1)}
+	go func() {
+		err := <-inner.done
+		inner.stop()
+		cancel()
+		srv.Close()
+		ln.Close()
+		l.done <- err
+	}()
+	return l, nil
+}
+func freshBlock() (int, error) {
+	for range 64 {
+		b, e := freshBase()
+		if e != nil {
+			return 0, e
+		}
+		if b > 65523 {
+			continue
+		}
+		ok := true
+		for _, n := range []int{b + 5, b + 9} {
+			l, e := net.Listen("tcp4", ":"+strconv.Itoa(n))
+			if e != nil {
+				ok = false
+				break
+			}
+			l.Close()
+		}
+		if ok {
+			return b, nil
+		}
+	}
+	return 0, errors.New("no available five-digit port block")
+}
+
+var foreignNames = []string{"www.microsoft.com", "www.apple.com", "www.cloudflare.com"}
+var iranNames = []string{"www.digikala.com", "divar.ir", "www.aparat.com"}
+
+func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
+	if p.cloud() {
+		s, e := p.testDirection(v.m, domainName, root, false)
+		s.Name = domainName
+		return s, e
+	}
+	if cloudMode(v.m) {
+		ports := edgePorts
+		if v.m == "cf-grpc" {
+			ports = ports[:1]
+		}
+		if prior != nil {
+			ports = []int{prior.Edge}
+		}
+		var causes []error
+		for _, port := range ports {
+			e := p.call(selection{Mode: v.m, SNI: domainName, Edge: port})
+			if e == nil {
+				key, _ := base64.RawURLEncoding.DecodeString(p.Token)
+				r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, 20)
+				if err == nil && r.score() > 0 {
+					r.Name = domainName
+					r.Edge = port
+					return r, nil
+				}
+				e = err
+			}
+			causes = append(causes, fmt.Errorf("%d: %v", port, e))
+		}
+		return sample{}, errors.Join(causes...)
+	}
+	if v.m != "reality" {
+		return p.testDirection(v.m, "", root, v.rev)
+	}
+	names := foreignNames
+	if v.rev {
+		names = iranNames
+	}
+	ticks := byte(10)
+	if prior != nil {
+		names = []string{prior.Name}
+		ticks = 20
+	}
+	var best sample
+	var faults []error
+	for _, name := range names {
+		var s sample
+		var e error
+		if v.rev {
+			s, e = p.reverseTest(context.Background(), v.m, name, root, ticks)
+		} else {
+			if e = p.call(selection{Mode: v.m, SNI: name}); e == nil {
+				key, _ := base64.RawURLEncoding.DecodeString(p.Token)
+				s, e = measure(context.Background(), v.m, p.addr(v.m), name, p.Pin, key, ticks)
+			}
+		}
+		if e != nil {
+			faults = append(faults, fmt.Errorf("%s: %w", name, e))
+			continue
+		}
+		if s.score() > best.score() {
+			best = s
+			best.Name = name
+		}
+	}
+	if best.score() == 0 {
+		return best, fmt.Errorf("no REALITY result: %v", errors.Join(faults...))
+	}
+	return best, nil
+}
+func orderRows(a []sample) {
+	sort.SliceStable(a, func(i, j int) bool { return a[i].score() > a[j].score() })
+}
+func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progress func(int, int, string)) ([]sample, []string) {
+	var rows []sample
+	var notes []string
+	for i, v := range todo {
+		progress(i, len(todo)+3, direction(v.rev)+" / "+label(v.m))
+		r, e := test(v, nil)
+		if e != nil || r.score() <= 0 {
+			notes = append(notes, fmt.Sprintf("%s %s: %v", direction(v.rev), label(v.m), e))
+			continue
+		}
+		rows = append(rows, r)
+	}
+	orderRows(rows)
+	k := min(3, len(rows))
+	final := append([]sample{}, rows[k:]...)
+	for i, x := range rows[:k] {
+		progress(len(todo)+i, len(todo)+k, "Retest / "+pretty(x))
+		y, e := test(probe{x.Mode, x.Reverse}, &x)
+		if e != nil || y.score() <= 0 {
+			notes = append(notes, fmt.Sprintf("Retest failed %s: %v", pretty(x), e))
+			continue
+		}
+		notes = append(notes, fmt.Sprintf("%s  score %.1f -> %.1f", pretty(x), x.score(), y.score()))
+		x.Down = (x.Down + y.Down) / 2
+		x.Up = (x.Up + y.Up) / 2
+		x.RTT = (x.RTT + y.RTT) / 2
+		x.Jitter = (x.Jitter + y.Jitter) / 2
+		final = append(final, x)
+	}
+	orderRows(final)
+	return final, notes
+}
+func row45(i int, r sample) string {
+	tag := r.Name
+	if r.Edge > 0 {
+		tag = ":" + strconv.Itoa(r.Edge)
+	}
+	if len(tag) > 18 {
+		tag = tag[:15] + "..."
+	}
+	return fmt.Sprintf("%2d %-7s %-11s %5.1f %5.1f %7.1f %7.1f %-19s", i+1, direction(r.Reverse), label(r.Mode), r.RTT, r.Jitter, r.Down, r.Up, tag)
+}
+func render45(rows []sample, group []sample) {
+	header("Choose a route")
+	fmt.Println("  " + muted(" ID ROUTE   PROTOCOL     RTT   JIT    DOWN      UP  SNI / CF PORT"))
+	fmt.Println("  " + aqua("┌── TUNNEL TOP "+strings.Repeat("─", 56)+"┐"))
+	for i, r := range rows[:min(3, len(rows))] {
+		v := row45(i, r)
+		if i == 0 {
+			v = lime(v)
+		}
+		fmt.Println("  " + aqua("│") + v + aqua("│"))
+	}
+	fmt.Println("  " + aqua("└"+strings.Repeat("─", 70)+"┘"))
+	for i := 3; i < len(rows); i++ {
+		fmt.Println("   " + row45(i, rows[i]))
+	}
+	if len(rows) > 0 {
+		fmt.Println("  " + lime("BEST  1") + "  " + pretty(rows[0]) + muted("    RTT / jitter ms   rates Mbps"))
+	}
+	if len(group) >= 2 {
+		a := []string{}
+		for _, r := range group {
+			a = append(a, pretty(r))
+		}
+		fmt.Printf("  %s  %s\n", gold(fmt.Sprintf("%d  Balancer", len(rows)+1)), strings.Join(a, " > "))
+	}
+}
+func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
+	todo := plan(p.cloud(), "auto")
+	if !p.cloud() && domainName != "" {
+		todo = append(todo, probe{"cf-ws", false}, probe{"cf-grpc", false})
+	}
+	root, e := os.MkdirTemp("", "rv45-")
+	if e != nil {
+		return sample{}, false, e
+	}
+	defer os.RemoveAll(root)
+	if e = initKeys([]string{"--dir", filepath.Join(root, "keys")}); e != nil {
+		return sample{}, false, e
+	}
+	old := log.Writer()
+	log.SetOutput(io.Discard)
+	defer log.SetOutput(old)
+	defer p.call(selection{Mode: "pause"})
+	fmt.Println("  Up to 10 GiB + overhead / tests share server capacity")
+	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) })
+	p.call(selection{Mode: "pause"})
+	if len(rows) == 0 {
+		for _, n := range notes {
+			fmt.Println(strconv.QuoteToASCII(n))
+		}
+		return sample{}, false, errors.New("no available routes")
+	}
+	var group []sample
+	if p.Iran != "" {
+		group = groupOptions(rows)
+	}
+	for {
+		render45(rows, group)
+		raw, e := m.read("  Route ID  /  D details  /  0 back   > ")
+		if e != nil || raw == "0" {
+			return sample{}, false, e
+		}
+		if strings.EqualFold(raw, "d") {
+			header("Diagnostics")
+			for _, n := range notes {
+				fmt.Println("  " + strconv.QuoteToASCII(n))
+			}
+			m.read("  Enter to return ")
+			continue
+		}
+		i, _ := strconv.Atoi(raw)
+		if i > 0 && i <= len(rows) {
+			return rows[i-1], true, nil
+		}
+		if i == len(rows)+1 && len(group) >= 2 {
+			return sample{Picks: group}, true, nil
+		}
+	}
+}
