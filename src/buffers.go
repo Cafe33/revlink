@@ -32,7 +32,7 @@ func (s *scratch) adjust(n int) {
 		} else {
 			s.cold = 0
 		}
-		if s.cold >= 16 {
+		if s.cold >= 8 {
 			s.put()
 			*s = acquireScratch()
 		}
@@ -42,7 +42,11 @@ func (s *scratch) adjust(n int) {
 		s.hot = 0
 		return
 	}
-	s.hot++
+	if n == 4096 {
+		s.hot = 2
+	} else {
+		s.hot++
+	}
 	if s.hot < 2 {
 		return
 	}

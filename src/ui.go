@@ -38,7 +38,7 @@ func header(name string) {
 	if demo {
 		badge = gold("  DEMO  /  SIMULATED DATA")
 	}
-	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.0 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
+	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.1 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
 	line()
 }
 func menuTitle(title string, items []string) {
@@ -48,6 +48,9 @@ func menuTitle(title string, items []string) {
 		fmt.Println("  " + muted("MANAGE") + "                         " + muted("TOOLS"))
 		for _, p := range [][2]int{{1, 4}, {2, 8}, {3, 5}, {7, 6}} {
 			fmt.Printf("\n  %s  %-23s   %s  %s\n", aqua(fmt.Sprintf("[%d]", p[0])), items[p[0]-1], aqua(fmt.Sprintf("[%d]", p[1])), items[p[1]-1])
+		}
+		if len(items) > 8 {
+			fmt.Printf("\n  %s  %s\n", aqua("[9]"), items[8])
 		}
 		fmt.Println()
 		line()
@@ -309,7 +312,7 @@ func preview() error {
 	demo = true
 	m := &menuReader{input: bufio.NewScanner(os.Stdin)}
 	for {
-		i, e := m.choice("RevLink v4.5.0", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics")
+		i, e := m.choice("RevLink v4.5.1", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]")
 		if e != nil || i == 7 {
 			return nil
 		}
@@ -327,11 +330,11 @@ func preview() error {
 		}
 		if role == 1 {
 			m.read("  Iran public IPv4: ")
-			fmt.Println("  DEMO code only / PREVIEW.RV42")
+			fmt.Println("  DEMO code only / PREVIEW.RV45")
 			m.read("  Enter ")
 			continue
 		}
-		m.read("  Private RV42 code: ")
+		m.read("  Private RV45 code: ")
 		name, e := m.read("  Cloudflare domain: ")
 		if e != nil {
 			return nil

@@ -98,8 +98,8 @@ func freshBlock() (int, error) {
 	return 0, errors.New("no available five-digit port block")
 }
 
-var foreignNames = []string{"www.microsoft.com", "www.apple.com", "www.cloudflare.com"}
-var iranNames = []string{"www.digikala.com", "divar.ir", "www.aparat.com"}
+var foreignNames = []string{"play.google.com", "www.microsoft.com", "www.apple.com", "www.cloudflare.com"}
+var iranNames = []string{"www.digikala.com", "myket.ir", "divar.ir", "www.aparat.com"}
 
 func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
 	if p.cloud() {
@@ -120,7 +120,7 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 			e := p.call(selection{Mode: v.m, SNI: domainName, Edge: port})
 			if e == nil {
 				key, _ := base64.RawURLEncoding.DecodeString(p.Token)
-				r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, 20)
+				r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, p.ticks(20))
 				if err == nil && r.score() > 0 {
 					r.Name = domainName
 					r.Edge = port
@@ -144,6 +144,7 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		names = []string{prior.Name}
 		ticks = 20
 	}
+	ticks = p.ticks(ticks)
 	var best sample
 	var faults []error
 	for _, name := range names {
@@ -216,8 +217,11 @@ func row45(i int, r sample) string {
 	}
 	return fmt.Sprintf("%2d %-7s %-11s %5.1f %5.1f %7.1f %7.1f %-19s", i+1, direction(r.Reverse), label(r.Mode), r.RTT, r.Jitter, r.Down, r.Up, tag)
 }
-func render45(rows []sample, group []sample) {
+func render45(rows []sample, group []sample, light ...bool) {
 	header("Choose a route")
+	if len(light) > 0 && light[0] {
+		fmt.Println(gold("  LIGHT TEST / ~2 Mbps cap per direction / not peak rates"))
+	}
 	fmt.Println("  " + muted(" ID ROUTE   PROTOCOL     RTT   JIT    DOWN      UP  SNI / CF PORT"))
 	fmt.Println("  " + aqua("┌── TUNNEL TOP "+strings.Repeat("─", 56)+"┐"))
 	for i, r := range rows[:min(3, len(rows))] {
@@ -243,6 +247,12 @@ func render45(rows []sample, group []sample) {
 	}
 }
 func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
+	unlock, err := testLock()
+	if err != nil {
+		return sample{}, false, err
+	}
+	defer unlock()
+	p.light = p.Split && protectActive()
 	todo := plan(p.cloud(), "auto")
 	if !p.cloud() && domainName != "" {
 		todo = append(todo, probe{"cf-ws", false}, probe{"cf-grpc", false})
@@ -259,8 +269,12 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(old)
 	defer p.call(selection{Mode: "pause"})
-	fmt.Println("  Up to 10 GiB + overhead / tests share server capacity")
-	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) })
+	if p.light {
+		fmt.Println("Light check: capped at ~2 Mbps payload. Not capacity.")
+	} else {
+		fmt.Println("  Up to 10 GiB + overhead / tests share server capacity")
+	}
+	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light)
 	p.call(selection{Mode: "pause"})
 	if len(rows) == 0 {
 		for _, n := range notes {
@@ -273,7 +287,7 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 		group = groupOptions(rows)
 	}
 	for {
-		render45(rows, group)
+		render45(rows, group, p.light)
 		raw, e := m.read("  Route ID  /  D details  /  0 back   > ")
 		if e != nil || raw == "0" {
 			return sample{}, false, e

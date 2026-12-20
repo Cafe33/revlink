@@ -6,13 +6,17 @@ import (
 )
 
 // Keep the measurement path and ranking rules independent of terminal output.
-func liveRanking(todo []probe, test func(probe, *sample) (sample, error)) ([]sample, []string) {
+func liveRanking(todo []probe, test func(probe, *sample) (sample, error), light ...bool) ([]sample, []string) {
 	results := make(map[probe]sample)
 	var step, total int
 	var status string
 	return rankedTwice(todo, func(v probe, previous *sample) (sample, error) {
 		if tty {
-			header("Link benchmark")
+			if len(light) > 0 && light[0] {
+				header("Light test ~2 Mbps")
+			} else {
+				header("Link benchmark")
+			}
 			fmt.Print(liveTable(todo, results, v, step, total, status))
 		} else {
 			fmt.Printf("  %2d/%d  %-32s ", step, total, status)

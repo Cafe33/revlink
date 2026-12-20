@@ -93,7 +93,19 @@ func label(m string) string {
 	}
 	return m
 }
+
+const liteTick byte = 45
+
+func batchBytes(t byte) int {
+	if t == liteTick {
+		return 4096
+	}
+	return 65536
+}
 func batchLimit(ticks byte) int {
+	if ticks == liteTick {
+		return 32
+	}
 	if ticks == 60 {
 		return 16384
 	}
@@ -101,10 +113,13 @@ func batchLimit(ticks byte) int {
 }
 func sendBatch(c net.Conn, ticks byte) error {
 	d := time.Duration(ticks) * 100 * time.Millisecond
-	block := make([]byte, 65537)
+	block := make([]byte, batchBytes(ticks)+1)
 	block[0] = 1
 	end := time.Now().Add(d)
 	for n := 0; n < batchLimit(ticks) && time.Now().Before(end); n++ {
+		if ticks == liteTick {
+			time.Sleep(16 * time.Millisecond)
+		}
 		if _, e := c.Write(block); e != nil {
 			return e
 		}
@@ -112,7 +127,7 @@ func sendBatch(c net.Conn, ticks byte) error {
 	return putByte(c, 0)
 }
 func receiveBatch(c net.Conn, ticks byte) (float64, error) {
-	buf := make([]byte, 65536)
+	buf := make([]byte, batchBytes(ticks))
 	t := time.Now()
 	for n := 0; n <= batchLimit(ticks); n++ {
 		b, e := readByte(c)
@@ -120,7 +135,7 @@ func receiveBatch(c net.Conn, ticks byte) (float64, error) {
 			return 0, e
 		}
 		if b == 0 && n > 0 {
-			return float64(n) * 65536 * 8 / 1e6 / time.Since(t).Seconds(), nil
+			return float64(n) * float64(len(buf)) * 8 / 1e6 / time.Since(t).Seconds(), nil
 		}
 		if b != 1 {
 			return 0, errors.New("bad probe frame")
@@ -152,7 +167,7 @@ func serveSampleBody(c net.Conn, m string) {
 		}
 	}
 	ms, e := readByte(c)
-	if e != nil || ms < 1 || ms > 30 && ms != 60 {
+	if e != nil || ms < 1 || ms > 30 && ms != 60 && ms != liteTick {
 		return
 	}
 	if sendBatch(c, ms) != nil {

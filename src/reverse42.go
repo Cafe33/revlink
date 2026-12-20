@@ -27,7 +27,7 @@ func (p pair) reverseAddr(mode string) string {
 	if nativeLink(mode) {
 		_, ip, _, _ = greEnds(p.Pin)
 	}
-	return net.JoinHostPort(ip, strconv.Itoa(p.Base+1))
+	return net.JoinHostPort(ip, strconv.Itoa(p.port(mode, true)))
 }
 func (p pair) launch(ctx context.Context, s selection, root, host string) (*live, error) {
 	if len(s.Group) > 0 {
@@ -75,7 +75,7 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 	if nativeLink(s.Mode) {
 		_, peer, _, _ = greEnds(p.Pin)
 	}
-	addr := net.JoinHostPort(peer, strconv.Itoa(p.Base+1))
+	addr := net.JoinHostPort(peer, strconv.Itoa(p.port(s.Mode, true)))
 	ctx, stop := context.WithCancel(context.WithValue(ctx, bridgeContextKey{}, bridgeConfig{key, s.Pin, host, probe}))
 	run := &live{stop, make(chan error, 1)}
 	go func() {
@@ -147,13 +147,13 @@ func (p pair) testDirection(mode, name, root string, reverse bool) (sample, erro
 		p.GRE, _, _, _ = greEnds(p.Pin)
 	}
 	if reverse {
-		return p.reverseTest(context.Background(), mode, name, root, 20)
+		return p.reverseTest(context.Background(), mode, name, root, p.ticks(20))
 	}
 	if e := p.call(selection{Mode: mode, SNI: name}); e != nil {
 		return sample{}, e
 	}
 	key, _ := base64.RawURLEncoding.DecodeString(p.Token)
-	return measure(context.Background(), mode, p.addr(mode), name, p.Pin, key, 20)
+	return measure(context.Background(), mode, p.addr(mode), name, p.Pin, key, p.ticks(20))
 }
 func direction(b bool) string {
 	if b {

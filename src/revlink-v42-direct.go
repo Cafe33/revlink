@@ -245,9 +245,10 @@ func dialDirect(ctx context.Context, args []string) error {
 		return err
 	}
 	ready := make(chan idleConn, *warm)
+	refill := make(chan struct{}, 1)
 	if *warm > 0 {
 		go sweepIdle(ctx, ready)
-		go fillDirectWarm(ctx, dialer, *peer, token, ready)
+		go fillDirectWarm(ctx, dialer, *peer, token, ready, refill)
 	}
 	listeners := make([]net.Listener, 0, len(mappings))
 	defer func() {
@@ -305,6 +306,10 @@ func dialDirect(ctx context.Context, args []string) error {
 					var remote net.Conn
 					select {
 					case item := <-ready:
+						select {
+						case refill <- struct{}{}:
+						default:
+						}
 						if time.Now().Before(item.expires) {
 							status, err := openDirectTarget(item.conn, port, nil)
 							if err == nil && status == targetOK {
@@ -379,9 +384,10 @@ func openDirectTarget(conn net.Conn, port int, token []byte) (byte, error) {
 	return status, err
 }
 
-func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token []byte, ready chan idleConn) {
+func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token []byte, ready chan idleConn, refill <-chan struct{}) {
 	for ctx.Err() == nil {
-		pause := 150 * time.Millisecond
+		pause := time.Second
+		wake := refill
 		if len(ready) < cap(ready) {
 			conn, err := dialer.DialContext(ctx, "tcp", peer)
 			if err == nil {
@@ -409,13 +415,15 @@ func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token 
 				}
 				conn.Close()
 			}
-			pause = time.Second
+			wake = nil
 		}
 		timer := time.NewTimer(pause)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
 			return
+		case <-wake:
+			timer.Stop()
 		case <-timer.C:
 		}
 	}

@@ -52,6 +52,12 @@ func freshBase() (int, error) {
 	return 0, errors.New("no available port block")
 }
 func showCode(p pair) {
+	if p.Split {
+		fmt.Printf("Kharej %s | Iran %s | Pair TCP %d | peer-only host firewall on Kharej (see journal)\n  Protocol     Direct   Reverse\n%s\n", p.IP, p.Iran, p.Base, p.portSummary())
+		fmt.Println("Check provider ACLs and Iran inbound ports. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
+		fmt.Println(p.encode())
+		return
+	}
 	if p.cloud() {
 		fmt.Println(p.encode())
 		return
@@ -97,7 +103,7 @@ func createFor(cf bool, iran string) error {
 		ip = ""
 	} else {
 		if iran != "" {
-			base, e = freshBlock()
+			base, e = freshSplit()
 		} else {
 			base, e = freshBase()
 		}
@@ -128,12 +134,13 @@ func createFor(cf bool, iran string) error {
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
 		}
 		p.Iran = iran
+		p.Split = true
 	}
 	if e = persist(filepath.Join(folder, "pair.json"), p); e != nil {
 		return e
@@ -199,7 +206,7 @@ func printRow(s sample) {
 }
 func pretty(s sample) string { return direction(s.Reverse) + " / " + label(s.Mode) }
 func (m *menuReader) joinAgent() error {
-	input, e := m.read("Private RV42 code: ")
+	input, e := m.read("Private RV45 / RV42 code: ")
 	if e != nil {
 		return e
 	}

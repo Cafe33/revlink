@@ -29,6 +29,8 @@ type pair struct {
 	Until               int64
 	Iran                string
 	back                bool
+	light               bool
+	Split               bool `json:"Split,omitempty"`
 }
 type activeKey struct{}
 type selection struct {
@@ -49,6 +51,9 @@ type response struct{ Error, Note string }
 func readText(f string) string { b, _ := os.ReadFile(f); return strings.TrimSpace(string(b)) }
 func (p pair) encode() string {
 	b, _ := json.Marshal(p)
+	if p.Split {
+		return "RV45." + base64.RawURLEncoding.EncodeToString(b)
+	}
 	return "RV42." + base64.RawURLEncoding.EncodeToString(b)
 }
 func goodIP(s string) bool {
@@ -57,8 +62,8 @@ func goodIP(s string) bool {
 }
 func decodePair(s string) (pair, error) {
 	var p pair
-	if len(s) > 2048 || !strings.HasPrefix(s, "RV42.") {
-		return p, errors.New("expected RV42 code")
+	if len(s) > 2048 || (!strings.HasPrefix(s, "RV45.") && !strings.HasPrefix(s, "RV42.")) {
+		return p, errors.New("expected RV45 or RV42 code")
 	}
 	raw, e := base64.RawURLEncoding.DecodeString(s[5:])
 	if e != nil {
@@ -66,6 +71,9 @@ func decodePair(s string) (pair, error) {
 	}
 	if e = json.Unmarshal(raw, &p); e != nil {
 		return p, e
+	}
+	if p.Split != strings.HasPrefix(s, "RV45.") || p.Split && !p.validSplit() {
+		return p, errors.New("invalid port layout")
 	}
 	hash, h := hex.DecodeString(p.Pin)
 	key, k := base64.RawURLEncoding.DecodeString(p.Token)
@@ -86,7 +94,7 @@ func (p pair) addr(m string) string {
 	if p.cloud() {
 		return net.JoinHostPort(p.IP, strconv.Itoa(p.Base))
 	}
-	ip, port := p.IP, p.Base+1
+	ip, port := p.IP, p.port(m, false)
 	if m == "control" {
 		port = p.Base
 	}
@@ -152,13 +160,13 @@ func (p pair) runChosen(ctx context.Context, s selection, root, host string) (*l
 	if !validMode(s.Mode) || nativeLink(s.Mode) && p.GRE == "" {
 		return nil, errors.New("mode unavailable")
 	}
-	listen := net.JoinHostPort("0.0.0.0", strconv.Itoa(p.Base+1))
+	listen := net.JoinHostPort("0.0.0.0", strconv.Itoa(p.port(s.Mode, false)))
 	if p.cloud() {
 		p.IP = s.SNI
 		listen = p.addr(s.Mode)
 	}
 	if nativeLink(s.Mode) {
-		listen = p.addr("gre")
+		listen = p.addr(s.Mode)
 	}
 	args := []string{"--link", listen, "--transport", s.Mode, "--dir", filepath.Join(root, "keys"), "--target-host", host}
 	if s.Mode == "reality" {
@@ -191,7 +199,10 @@ func (p pair) runChosen(ctx context.Context, s selection, root, host string) (*l
 	go func() { l.done <- servePrepared(ctx, args, ready) }()
 	select {
 	case <-ready:
-		return l, nil
+		release := permit(ctx, p, s.Mode)
+		result := &live{stop, make(chan error, 1)}
+		go func() { e := <-l.done; release(); result.done <- e }()
+		return result, nil
 	case e := <-l.done:
 		stop()
 		if e == nil {
@@ -213,6 +224,12 @@ func agent(ctx context.Context, args []string) error {
 	var p pair
 	if e := json.Unmarshal([]byte(readText(filepath.Join(root, "pair.json"))), &p); e != nil {
 		return e
+	}
+	if p.Split {
+		if !p.validSplit() {
+			return errors.New("invalid port layout")
+		}
+		ctx = withFirewall(ctx, root)
 	}
 	host := readText(filepath.Join(root, "local-ip"))
 	if !localIP(host) {
@@ -260,6 +277,8 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		return e
 	}
 	defer l.Close()
+	release := permit(ctx, p, "control")
+	defer release()
 	defer closeOnCancel(ctx, l)()
 	deadline := time.Unix(p.Until, 0)
 	expire := time.AfterFunc(time.Until(deadline), func() { l.Close() })
@@ -376,6 +395,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		json.NewEncoder(in.c).Encode(reply)
 		in.c.Close()
 		if committed {
+			release()
 			finish()
 			l.Close()
 			log.Printf("Paired: %s %v", s.Mode, s.Ports)

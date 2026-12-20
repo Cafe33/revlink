@@ -32,7 +32,12 @@ func groupOptions(rows []sample) []sample {
 	}
 	return ok
 }
-func (p pair) slot(i int) pair { p.Base += 4 * i; return p }
+func (p pair) slot(i int) pair {
+	if !p.Split {
+		p.Base += 4 * i
+	}
+	return p
+}
 func (p pair) launchGroup(ctx context.Context, s selection, root, host string) (*live, error) {
 	if s.Mode != "balance" || len(s.Ports) == 0 || len(s.Group) < 2 || len(s.Group) > 3 || p.Iran == "" || p.Base > 65523 {
 		return nil, errors.New("bad group")

@@ -32,6 +32,9 @@ func (p pair) reserved(port int) bool {
 		return port == 443
 	}
 	if p.Iran != "" {
+		if p.Split {
+			return port >= p.Base && port <= p.Base+2*stride
+		}
 		return port >= p.Base && port <= p.Base+11
 	}
 	return port >= p.Base && port <= p.Base+3

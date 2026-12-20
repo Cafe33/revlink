@@ -18,7 +18,7 @@ func TestLocalThroughput(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""
@@ -69,7 +69,7 @@ func TestLocalWebPerformance(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""

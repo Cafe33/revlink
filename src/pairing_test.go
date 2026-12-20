@@ -18,12 +18,14 @@ func TestPairing(t *testing.T) {
 	if e := initKeys([]string{"--dir", keys}); e != nil {
 		t.Fatal(e)
 	}
-	base, e := freshBase()
+	base, e := freshSplit()
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
+	p.Split = true
 	pub := p
+	pub.Iran = "198.51.100.1"
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""
 	if _, e := decodePair(pub.encode()); e != nil {
@@ -133,7 +135,7 @@ func TestReverseCommit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""
@@ -202,7 +204,7 @@ func TestRealityDirectCommit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""
@@ -285,7 +287,7 @@ func TestRealityReverseCommit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""

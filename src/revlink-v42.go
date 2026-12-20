@@ -70,6 +70,11 @@ func main() {
 	defer stop()
 	var err error
 	switch os.Args[1] {
+	case "firewall-clean":
+		if len(os.Args) != 3 || !unitID.MatchString(os.Args[2]) {
+			return
+		}
+		err = cleanRules(filepath.Join(stateRoot, os.Args[2]))
 	case "group-entry":
 		if len(os.Args) != 3 {
 			return
@@ -80,7 +85,7 @@ func main() {
 	case "preview":
 		err = preview()
 	case "version":
-		fmt.Println("RevLink v4.5.0")
+		fmt.Println("RevLink v4.5.1")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":

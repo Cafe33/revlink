@@ -58,7 +58,8 @@ func tune(c *kcp.UDPSession) {
 	c.SetStreamMode(true)
 	c.SetWindowSize(udpStart, udpMax)
 	c.SetNoDelay(1, 10, 2, 1)
-	c.SetACKNoDelay(false)
+	c.SetACKNoDelay(true)
+	c.SetWriteDelay(false)
 	c.SetMtu(1350)
 }
 
