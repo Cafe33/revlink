@@ -185,6 +185,7 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 			notes = append(notes, fmt.Sprintf("%s %s: %v", direction(v.rev), label(v.m), e))
 			continue
 		}
+		notes = append(notes, r.detail("First"))
 		rows = append(rows, r)
 	}
 	orderRows(rows)
@@ -197,6 +198,7 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 			notes = append(notes, fmt.Sprintf("Retest failed %s: %v", pretty(x), e))
 			continue
 		}
+		notes = append(notes, y.detail("Retest"))
 		notes = append(notes, fmt.Sprintf("%s  score %.1f -> %.1f", pretty(x), x.score(), y.score()))
 		x.Down = (x.Down + y.Down) / 2
 		x.Up = (x.Up + y.Up) / 2
@@ -252,7 +254,7 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 		return sample{}, false, err
 	}
 	defer unlock()
-	p.light = p.Split && protectActive()
+	p.light = p.Split && lightRequested()
 	todo := plan(p.cloud(), "auto")
 	if !p.cloud() && domainName != "" {
 		todo = append(todo, probe{"cf-ws", false}, probe{"cf-grpc", false})
@@ -271,8 +273,10 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	defer p.call(selection{Mode: "pause"})
 	if p.light {
 		fmt.Println("Light check: capped at ~2 Mbps payload. Not capacity.")
+	} else if p.ticks(20) == 60 {
+		fmt.Println("  Sustained / up to 1 GiB per direction per probe / shared bandwidth")
 	} else {
-		fmt.Println("  Up to 10 GiB + overhead / tests share server capacity")
+		fmt.Println("  Full speed / up to 11 GiB + overhead / tests share server capacity")
 	}
 	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light)
 	p.call(selection{Mode: "pause"})

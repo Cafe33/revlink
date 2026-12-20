@@ -87,7 +87,7 @@ func TestLocalWebPerformance(t *testing.T) {
 		t.Fatal("bad key accepted")
 	}
 	key, _ := base64.RawURLEncoding.DecodeString(p.Token)
-	for _, m := range []string{"ws", "wss", "https", "h2c"} {
+	for _, m := range []string{"http", "ws", "wss", "https", "h2c", "grpc"} {
 		if e := p.call(selection{Mode: m}); e != nil {
 			t.Fatal(m, e)
 		}

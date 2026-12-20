@@ -85,7 +85,7 @@ func main() {
 	case "preview":
 		err = preview()
 	case "version":
-		fmt.Println("RevLink v4.5.1")
+		fmt.Println("RevLink v4.5.2")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":

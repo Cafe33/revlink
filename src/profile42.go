@@ -58,6 +58,7 @@ type sample struct {
 	Name          string
 	Edge          int
 	Picks         []sample
+	trace         rateTrace
 }
 
 func (s sample) score() float64 {
@@ -126,7 +127,7 @@ func sendBatch(c net.Conn, ticks byte) error {
 	}
 	return putByte(c, 0)
 }
-func receiveBatch(c net.Conn, ticks byte) (float64, error) {
+func receiveBatch(c net.Conn, ticks byte, tr *rateTrace) (float64, error) {
 	buf := make([]byte, batchBytes(ticks))
 	t := time.Now()
 	for n := 0; n <= batchLimit(ticks); n++ {
@@ -135,13 +136,20 @@ func receiveBatch(c net.Conn, ticks byte) (float64, error) {
 			return 0, e
 		}
 		if b == 0 && n > 0 {
-			return float64(n) * float64(len(buf)) * 8 / 1e6 / time.Since(t).Seconds(), nil
+			elapsed := time.Since(t)
+			if tr != nil {
+				tr.elapsed = elapsed
+			}
+			return float64(n) * float64(len(buf)) * 8 / 1e6 / elapsed.Seconds(), nil
 		}
 		if b != 1 {
 			return 0, errors.New("bad probe frame")
 		}
 		if _, e = io.ReadFull(c, buf); e != nil {
 			return 0, e
+		}
+		if tr != nil {
+			tr.observe(time.Since(t), len(buf))
 		}
 	}
 	return 0, errors.New("probe limit")
@@ -176,7 +184,7 @@ func serveSampleBody(c net.Conn, m string) {
 	if v, e := readByte(c); e != nil || v != 9 || putByte(c, 9) != nil {
 		return
 	}
-	rate, e := receiveBatch(c, ms)
+	rate, e := receiveBatch(c, ms, nil)
 	if e == nil {
 		binary.Write(c, binary.BigEndian, rate)
 	}
@@ -229,7 +237,7 @@ func exchange(c net.Conn, r sample, ticks byte) (sample, error) {
 	if e = putByte(c, ticks); e != nil {
 		return r, e
 	}
-	r.Down, e = receiveBatch(c, ticks)
+	r.Down, e = receiveBatch(c, ticks, &r.trace)
 	if e != nil {
 		return r, e
 	}

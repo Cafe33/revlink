@@ -7,9 +7,9 @@ if (( EUID != 0 )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v451-linux-amd64'; sha256='aa83e3feaa0b93b11fce5cf9bac960633756f416d3d29ed2193d94eed9a1fe6c' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v451-linux-arm64'; sha256='2fa1d55f4e07d3e1b783dac9296a1ec1f805f301f581c672234845db42112417' ;;
-  Linux/armv7l) binary='revlink-v451-linux-armv7'; sha256='9ce7475dc5f2773557cd087d8450c52797a4de41eda277bfc1927703800ce600' ;;
+  Linux/x86_64) binary='revlink-v452-linux-amd64'; sha256='7a6883b1908156783f18d1bcb7a001c2ad4131160e8b9cb918a9966f8e8d1a58' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v452-linux-arm64'; sha256='591f17c772add2e6b7ef894fa525ac291b31a5d3c61987c5cf41b9b5e9abc9b7' ;;
+  Linux/armv7l) binary='revlink-v452-linux-armv7'; sha256='0da7774ec61faa9032dc3d91fc6a280bf84f0927c9c6996ea1055aef2cfa7cc1' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -32,7 +32,7 @@ command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 mv -T -- "$staged" "$directory/revlink"
 
-printf '\nInstalled RevLink v4.5.1 for %s.\n' "$(uname -m)"
+printf '\nInstalled RevLink v4.5.2 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi

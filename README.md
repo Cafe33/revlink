@@ -1,10 +1,10 @@
-# RevLink 4.5.1
+# RevLink 4.5.2
 
-## تغییرات ۴.۵.۱
+## تغییرات ۴.۵.۲
 
 - روی هر دو سرور به‌روزرسانی کنید. برای پورت‌های مستقل کد جدید RV45 بسازید. تونل‌های قبلی نقشهٔ پورت قبلی خود را نگه می‌دارند.
 - هنگام ساخت تونل روی خارج، برنامه برای آی‌پی ایران و پورت جفت‌سازی و سپس برای پورت دایرکت در حال استفاده، قانون موقت فایروال می‌سازد. جدول پورت‌ها هنگام ساخت کد نمایش داده می‌شود. خطاهای فایروال را در لاگ سرویس بررسی کنید.
-- وقتی روی ایران یک ورودی مدیریت‌شده فعال باشد، تست مسیرهای جدید به صورت سبک انجام می‌شود. سرعت‌های این حالت برای مقایسهٔ تأخیر و اتصال‌اند و حداکثر ظرفیت مسیر را نشان نمی‌دهند. تست سرعت دستی گزینهٔ ۴ هنوز می‌تواند کل پهنای باند را مصرف کند.
+- حتی با وجود تونل فعال، آزمون کامل پیش‌فرض است و ممکن است سرعت کاربران را موقتاً کاهش دهد. بعد از پایان تست با کلید D میانگین دانلود و آپلود و در صورت وجود حداقل دو بازهٔ کافی، بیشترین و آخرین نرخ دانلود را ببینید. تست سرعت دستی گزینهٔ ۴ هنوز می‌تواند کل پهنای باند را مصرف کند.
 - گزینهٔ ۹، پاسخ پینگ IPv4 همان سرور را تا تغییر بعدی یا راه‌اندازی مجدد عوض می‌کند. روی هر سرور جداگانه اجرا کنید.
 
 ## نصب روی هر دو سرور
@@ -31,7 +31,7 @@ bash <(curl -fsSL https://raw.githubusercontent.com/Cafe33/revlink/main/install.
 
 - The installer selects Linux amd64, arm64 or armv7. It replaces /opt/revlink-v42/revlink. Use the same version on both sides and create a fresh code. The RV45 layout uses TCP B for pairing and separate link ports B+1 through B+16 for direct and B+17 through B+32 for reverse. UDP hopping takes three consecutive ports. The balancer uses the same ports as the tests.
 - The Kharej agent attempts runtime rules only after binding. It uses the default firewalld zone, nftables inet filter input, or iptables INPUT (including compatible UFW hosts). It releases its entries on probe changes, pairing expiry, stop and removal. Check journalctl -u 'revlink-v42-*' for errors. Existing allow rules still apply. Reloading a firewall can remove runtime rules. Restrict Iran inbound reverse ports to the Kharej host. Provider firewalls, Cloudflare origin rules and GRE/IPIP encapsulation permissions are managed separately. Native inner TCP uses the peer tunnel address.
-- For a fresh RV45 code use REVLINK_TEST=light /opt/revlink-v42/revlink menu to force paced tests or REVLINK_TEST=full /opt/revlink-v42/revlink menu to measure capacity off peak. Light mode sends up to 128 KiB in each direction per probe at about 2 Mbps payload plus overhead. Only one menu route test runs at once per Linux host. Other traffic can still compete for resources.
+- Full-speed testing is the default even with existing tunnels. Use REVLINK_TEST=sustain /opt/revlink-v42/revlink menu for longer single-stream measurements (up to 6 seconds or 1 GiB per direction per probe, potentially over 80 GiB total). D displays receiver download peak and last complete windows of at least 0.5 s. Short transfers have no trend estimate. For a fresh RV45 code use REVLINK_TEST=light /opt/revlink-v42/revlink menu to force paced tests or REVLINK_TEST=full /opt/revlink-v42/revlink menu to measure capacity off peak. Light mode sends up to 128 KiB in each direction per probe at about 2 Mbps payload plus overhead. Only one menu route test runs at once per Linux host. Other traffic can still compete for resources.
 - Direct REALITY candidates include play.google.com. Reverse candidates include www.digikala.com and myket.ir. The connection pool refills on demand. Large relay buffers remain budgeted. Performance depends on the network and workload.
 - With a proxied hostname pointing to Kharej, WSS tries 443, 8443, 2053, 2083, 2087 and 2096 in order. gRPC requires 443 and HTTP/2. Allow appropriate Cloudflare origin traffic. For Full (strict) supply a valid origin cert.pem and key.pem in /etc/revlink-v42/cloudflare/<hostname>/ on Kharej. A self-signed fallback does not satisfy strict validation. Existing listeners are left alone. An edge policy denial can affect every port.
 - REALITY compares three foreign names for Direct and three Iranian names for Reverse using tunnel measurements. See ranking.go for candidates. Gaming uses KCP over UDP for TCP customer traffic, with short queues and forward error correction. It does not expose a native UDP game port. RTT and jitter are samples, not guarantees.
