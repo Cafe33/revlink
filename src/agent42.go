@@ -238,7 +238,7 @@ func agent(ctx context.Context, args []string) error {
 	if p.cloud() {
 		return serveOrigin(ctx, p, root, host)
 	}
-	return runAgent(ctx, p, root, host)
+	return startIranAgent(ctx, p, root, host)
 }
 func runAgent(ctx context.Context, p pair, root, host string) error {
 	state := filepath.Join(root, "selected.json")
@@ -246,6 +246,9 @@ func runAgent(ctx context.Context, p pair, root, host string) error {
 		var s selection
 		if e = json.Unmarshal(b, &s); e != nil {
 			return e
+		}
+		if p.Split && p.Iran != "" {
+			s.Peer = p.Iran
 		}
 		l, e := p.launch(ctx, s, root, host)
 		if e != nil {

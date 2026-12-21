@@ -74,17 +74,19 @@ func createAgent() error           { return createAgentFor(false) }
 func createAgentFor(cf bool) error { return createFor(cf, "") }
 func (m *menuReader) createUnified() error {
 	for {
-		ip, e := m.read("  Iran public IPv4: ")
+		ip, e := m.read("  Iran public IPv4 or DNS name: ")
 		if e != nil {
 			return e
 		}
-		if publicIran(ip) {
-			return createFor(false, ip)
+		addr, name, err := iranAddress(context.Background(), ip, net.DefaultResolver.LookupIP)
+		if err == nil {
+			return createNamed(false, addr, name)
 		}
-		fmt.Println("  Enter a public IPv4 without port")
+		fmt.Println("  ", err)
 	}
 }
-func createFor(cf bool, iran string) error {
+func createFor(cf bool, iran string) error { return createNamed(cf, iran, "") }
+func createNamed(cf bool, iran, name string) error {
 	host, e := localRoute()
 	if e != nil {
 		return e
@@ -141,6 +143,12 @@ func createFor(cf bool, iran string) error {
 		}
 		p.Iran = iran
 		p.Split = true
+	}
+	if name != "" {
+		if e = os.WriteFile(filepath.Join(folder, "iran-host"), []byte(name), 0600); e != nil {
+			return e
+		}
+		fmt.Println("  DNS only /", name, "->", iran)
 	}
 	if e = persist(filepath.Join(folder, "pair.json"), p); e != nil {
 		return e

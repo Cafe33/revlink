@@ -8,8 +8,6 @@ import (
 // Bound live large scratch buffers, independent of connection count.
 var largeInUse atomic.Int64
 
-const largeBudget = 64 << 20
-
 type scratch struct {
 	p         *[]byte
 	hot, cold int
@@ -32,13 +30,13 @@ func (s *scratch) adjust(n int) {
 		} else {
 			s.cold = 0
 		}
-		if s.cold >= 8 {
+		if s.cold >= 3 || constrained.Load() {
 			s.put()
 			*s = acquireScratch()
 		}
 		return
 	}
-	if n < 3072 {
+	if n < 3072 || constrained.Load() {
 		s.hot = 0
 		return
 	}
@@ -51,7 +49,7 @@ func (s *scratch) adjust(n int) {
 		return
 	}
 	s.hot = 0
-	if largeInUse.Add(int64(copyBytes)) > largeBudget {
+	if largeInUse.Add(int64(copyBytes)) > scratchLimit.Load() {
 		largeInUse.Add(-int64(copyBytes))
 		return
 	}

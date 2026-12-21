@@ -13,7 +13,7 @@ func healthLines(raw string) []string {
 	var rows []string
 	latest := map[string]int{}
 	for _, line := range strings.Split(raw, "\n") {
-		for _, key := range []string{"Health route=", "Health balancer ", "Bridge ready=", "Portal ready=", "Direct client active=", "Direct server active="} {
+		for _, key := range []string{"Resources active=", "Health route=", "Health balancer ", "Bridge ready=", "Portal ready=", "Direct client active=", "Direct server active="} {
 			i := strings.Index(line, key)
 			if i < 0 {
 				continue

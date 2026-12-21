@@ -47,12 +47,11 @@ func TestLinks(t *testing.T) {
 						}
 					}()
 				}
-				probe, e := net.Listen("tcp4", "127.0.0.1:0")
+				base, e := freshBase()
 				if e != nil {
 					t.Fatal(e)
 				}
-				addr := probe.Addr().String()
-				probe.Close()
+				addr := net.JoinHostPort("127.0.0.1", strconv.Itoa(base+1))
 				sm, cm := mode, mode
 				sa := []string{"--dir", dir, "--ports", strings.Join(ports, ","), "--link", addr, "--transport", sm}
 				ca := []string{"--dir", dir, "--ports", strings.Join(ports, ","), "--connect", addr, "--transport", cm}

@@ -146,7 +146,10 @@ nextLane:
 			}
 		}
 		until := time.Now().Add(time.Until(end) / time.Duration(left))
-		l.pending.Add(1)
+		if l.pending.Add(1) > 128 && i+1 < n {
+			l.pending.Add(-1)
+			continue
+		}
 		ok, backend := l.dispatch(ctx, c, port, until)
 		l.pending.Add(-1)
 		if i >= n {

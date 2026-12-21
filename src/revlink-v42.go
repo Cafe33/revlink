@@ -48,6 +48,7 @@ const (
 )
 
 func main() {
+	resources454()
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	if value := os.Getenv("REVLINK_COPY_KIB"); value != "" {
 		kb, err := strconv.Atoi(value)
@@ -85,7 +86,7 @@ func main() {
 	case "preview":
 		err = preview()
 	case "version":
-		fmt.Println("RevLink v4.5.3")
+		fmt.Println("RevLink v4.5.4")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -700,6 +701,7 @@ func bridge(ctx context.Context, args []string) error {
 	var readyCount, goal atomic.Int64
 	cfg, managed := ctx.Value(bridgeContextKey{}).(bridgeConfig)
 	size := poolFor(*pool, managed && !cfg.Probe)
+	size.ceiling = max(size.floor, min(readyCeiling, size.ceiling))
 	goal.Store(int64(size.goal))
 	var opened, full, failures, idleClosed atomic.Uint64
 	active := make(chan struct{}, *maxActive)
@@ -882,21 +884,33 @@ func periodic(ctx context.Context, report func()) {
 func validIdle(d time.Duration) bool { return d == 0 || d >= time.Second }
 
 type trackedWriter struct {
-	dst   io.Writer
-	start time.Time
-	last  *atomic.Int64
-	total *atomic.Uint64
+	dst     io.Writer
+	start   time.Time
+	last    *atomic.Int64
+	total   *atomic.Uint64
+	pending uint64
 }
 
-func (w trackedWriter) Write(p []byte) (int, error) {
+func (w *trackedWriter) Write(p []byte) (int, error) {
 	n, err := w.dst.Write(p)
 	if n > 0 {
+		w.pending += uint64(n)
+		if w.pending >= 256<<10 {
+			w.flush()
+		}
 		w.last.Store(int64(time.Since(w.start)))
 		if w.total != nil {
 			w.total.Add(uint64(n))
 		}
 	}
 	return n, err
+}
+
+func (w *trackedWriter) flush() {
+	if w.pending != 0 {
+		totalBytes.Add(w.pending)
+		w.pending = 0
+	}
 }
 
 var smallBuffers = sync.Pool{New: func() any { b := make([]byte, 4*1024); return &b }}
@@ -909,37 +923,43 @@ var relayBuffers = sync.Pool{New: func() any {
 type readerOnly struct{ io.Reader }
 
 func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *atomic.Uint64) bool {
+	inFlight.Add(1)
+	defer inFlight.Add(-1)
 	done := make(chan error, 2)
 	defer closeOnCancel(ctx, a)()
 	defer closeOnCancel(ctx, b)()
 	start := time.Now()
 	var last atomic.Int64
 	copyOne := func(dst, src net.Conn, total *atomic.Uint64) {
-		buf := acquireScratch()
 		w := trackedWriter{dst: dst, start: start, last: &last, total: total}
-		var err error
-		for {
-			n, e := src.Read(*buf.p)
-			if n > 0 {
-				written, we := w.Write((*buf.p)[:n])
-				if we != nil {
-					err = we
+		defer w.flush()
+		fast, err := tcpCopy(src, &w)
+		if !fast {
+			buf := acquireScratch()
+			for {
+				n, e := src.Read(*buf.p)
+				if n > 0 {
+					written, we := w.Write((*buf.p)[:n])
+					if we != nil {
+						err = we
+						break
+					}
+					if written != n {
+						err = io.ErrShortWrite
+						break
+					}
+					buf.adjust(n)
+				}
+				if e != nil {
+					if e != io.EOF {
+						err = e
+					}
 					break
 				}
-				if written != n {
-					err = io.ErrShortWrite
-					break
-				}
-				buf.adjust(n)
 			}
-			if e != nil {
-				if e != io.EOF {
-					err = e
-				}
-				break
-			}
+			buf.put()
 		}
-		buf.put()
+
 		if err == nil {
 			if w, ok := dst.(interface{ CloseWrite() error }); ok {
 				err = w.CloseWrite()

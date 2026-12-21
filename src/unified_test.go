@@ -72,12 +72,22 @@ func TestBalance(t *testing.T) {
 		t.Fatal(e)
 	}
 	p := pair{IP: "127.0.0.1", Iran: "127.0.0.2", Pin: readText(filepath.Join(k, "pin.txt")), Token: readText(filepath.Join(k, "token")), Base: b, Until: time.Now().Unix() + 60}
-	l, e := net.Listen("tcp4", "127.0.0.1:0")
-	if e != nil {
-		t.Fatal(e)
+	var port int
+	for range 32 {
+		l, err := net.Listen("tcp4", "0.0.0.0:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		candidate := l.Addr().(*net.TCPAddr).Port
+		l.Close()
+		if !p.reserved(candidate) {
+			port = candidate
+			break
+		}
 	}
-	port := l.Addr().(*net.TCPAddr).Port
-	l.Close()
+	if port == 0 {
+		t.Fatal("no free non-reserved test port")
+	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	g := groupConfig{Ports: []int{port}}
