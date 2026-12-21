@@ -38,7 +38,7 @@ func header(name string) {
 	if demo {
 		badge = gold("  DEMO  /  SIMULATED DATA")
 	}
-	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.2 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
+	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.3 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
 	line()
 }
 func menuTitle(title string, items []string) {
@@ -51,6 +51,9 @@ func menuTitle(title string, items []string) {
 		}
 		if len(items) > 8 {
 			fmt.Printf("\n  %s  %s\n", aqua("[9]"), items[8])
+			if len(items) > 9 {
+				fmt.Printf("  %s %s\n", aqua("[10]"), items[9])
+			}
 		}
 		fmt.Println()
 		line()
@@ -312,7 +315,7 @@ func preview() error {
 	demo = true
 	m := &menuReader{input: bufio.NewScanner(os.Stdin)}
 	for {
-		i, e := m.choice("RevLink v4.5.2", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]")
+		i, e := m.choice("RevLink v4.5.3", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
 		if e != nil || i == 7 {
 			return nil
 		}

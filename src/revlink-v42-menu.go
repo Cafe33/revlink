@@ -97,7 +97,7 @@ func runMenu() error {
 	}
 	m := menuReader{input: bufio.NewScanner(os.Stdin)}
 	for {
-		action, err := m.choice("RevLink v4.5.2 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]")
+		action, err := m.choice("RevLink v4.5.3 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -140,6 +140,11 @@ func runMenu() error {
 						err = errors.Join(err, e)
 					}
 				}
+			}
+		case 10:
+			err = m.liveHealth()
+			if err == nil {
+				continue
 			}
 		case 9:
 			err = togglePing(pingFile)
@@ -203,7 +208,7 @@ func installUnit(item record, args []string) error {
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.5.2 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+	body := "[Unit]\nDescription=RevLink v4.5.3 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
 		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if item.Role == "portal" && len(args) > 0 && args[0] == "agent" {

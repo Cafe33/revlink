@@ -281,7 +281,7 @@ func dialDirect(ctx context.Context, args []string) error {
 	var served, failed, rejected, warmHits, cold atomic.Uint64
 	var toCustomer, toRemote atomic.Uint64
 	log.Printf("Direct client ready: customer mappings %s | remote link %s | warm=%d", customerList, *peer, *warm)
-	go periodic(ctx, func() {
+	go pulse(ctx, func() {
 		log.Printf("Direct client active=%d ready=%d warm_hits=%d cold=%d served=%d failed=%d rejected=%d",
 			len(slots), len(ready), warmHits.Load(), cold.Load(), served.Load(), failed.Load(), rejected.Load())
 	})
@@ -303,6 +303,10 @@ func dialDirect(ctx context.Context, args []string) error {
 				go func() {
 					defer func() { customer.Close(); <-slots }()
 					defer closeOnCancel(ctx, customer)()
+					if obsolete(customer) {
+						return
+					}
+					end := attemptDeadline(customer)
 					var remote net.Conn
 					select {
 					case item := <-ready:
@@ -311,13 +315,14 @@ func dialDirect(ctx context.Context, args []string) error {
 						default:
 						}
 						if time.Now().Before(item.expires) {
-							status, err := openDirectTarget(item.conn, port, nil)
+							status, err := openUntil(item.conn, port, nil, end)
 							if err == nil && status == targetOK {
 								remote = item.conn
 								warmHits.Add(1)
 							} else {
 								item.conn.Close()
 								if err == nil && status == targetFailed {
+									targetRefused(customer)
 									failed.Add(1)
 									return
 								}
@@ -329,12 +334,26 @@ func dialDirect(ctx context.Context, args []string) error {
 					}
 					if remote == nil {
 						cold.Add(1)
-						conn, err := dialer.DialContext(ctx, "tcp", *peer)
+						if obsolete(customer) || time.Now().After(end) {
+							return
+						}
+						dialCtx, stopDial := context.WithCancel(ctx)
+						defer stopDial()
+						timeout := time.AfterFunc(time.Until(end), stopDial)
+						conn, err := dialer.DialContext(dialCtx, "tcp", *peer)
+						timeout.Stop()
 						if err != nil {
 							failed.Add(1)
 							return
 						}
-						status, err := openDirectTarget(conn, port, linkProof(conn, *transport, token))
+						if obsolete(customer) {
+							conn.Close()
+							return
+						}
+						status, err := openUntil(conn, port, linkProof(conn, *transport, token), end)
+						if err == nil && status == targetFailed {
+							targetRefused(customer)
+						}
 						if err != nil || status != targetOK {
 							conn.Close()
 							failed.Add(1)
@@ -344,10 +363,10 @@ func dialDirect(ctx context.Context, args []string) error {
 					}
 					defer remote.Close()
 					defer closeOnCancel(ctx, remote)()
-					served.Add(1)
 					if !claim(customer) {
 						return
 					}
+					served.Add(1)
 					relay(ctx, customer, remote, 2*time.Minute, &toCustomer, &toRemote)
 				}()
 			}
@@ -365,7 +384,10 @@ func dialDirect(ctx context.Context, args []string) error {
 }
 
 func openDirectTarget(conn net.Conn, port int, token []byte) (byte, error) {
-	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	return openUntil(conn, port, token, time.Now().Add(5*time.Second))
+}
+func openUntil(conn net.Conn, port int, token []byte, end time.Time) (byte, error) {
+	_ = conn.SetDeadline(time.Now().Add(min(time.Until(end), 5*time.Second)))
 	var frame [tokenLength + 3]byte
 	n := 0
 	if len(token) > 0 {

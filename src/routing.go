@@ -1,0 +1,225 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"log"
+	"net"
+	"sync/atomic"
+	"time"
+)
+
+const routeBudget = 8 * time.Second
+
+type lane struct {
+	queues                  map[int]*edgeQueue
+	retry                   atomic.Int64
+	streak                  atomic.Uint32
+	failed, success, probes atomic.Uint64
+	rtt                     atomic.Int64
+	busy                    atomic.Int32
+	pending                 atomic.Int32
+	// The socket on port zero goes only to RevLink's private test handler.
+	label string
+}
+
+func (l *lane) healthy() {
+	l.streak.Store(0)
+	if l.retry.Swap(0) != 0 {
+		log.Printf("Balancer %s recovered", l.label)
+	}
+}
+func (l *lane) bad() {
+	if l.streak.Add(1) < 3 {
+		return
+	}
+	now := time.Now()
+	old := l.retry.Load()
+	if old <= now.UnixNano() && l.retry.CompareAndSwap(old, now.Add(5*time.Second).UnixNano()) {
+		log.Printf("Balancer %s cooling for 5s after consecutive failures", l.label)
+	}
+}
+func (l *lane) state() string {
+	if time.Now().UnixNano() < l.retry.Load() {
+		return "cooling"
+	}
+	if l.streak.Load() != 0 {
+		return "degraded"
+	}
+	if l.success.Load() == 0 && l.rtt.Load() == 0 {
+		return "starting"
+	}
+	return "ready"
+}
+func attemptDeadline(c net.Conn) time.Time {
+	if a, ok := c.(*attempt45); ok && !a.until.IsZero() {
+		return a.until
+	}
+	return time.Now().Add(routeBudget)
+}
+func attemptStop(c net.Conn) <-chan struct{} {
+	if a, ok := c.(*attempt45); ok {
+		return a.stop
+	}
+	return nil
+}
+func obsolete(c net.Conn) bool {
+	a, ok := c.(*attempt45)
+	return ok && a.state.Load() == 2
+}
+func (l *lane) dispatch(ctx context.Context, c net.Conn, port int, until time.Time) (ok, targetErr bool) {
+	q := l.queues[port]
+	if q == nil || time.Until(until) <= 0 {
+		return false, false
+	}
+	a := &attempt45{Conn: c, signal: make(chan bool, 1), stop: make(chan struct{}), until: until}
+	defer close(a.stop)
+	select {
+	case q.in <- a:
+	case <-q.done:
+		return false, false
+	case <-ctx.Done():
+		return false, false
+	case <-time.After(min(time.Until(until), 250*time.Millisecond)):
+		return false, false
+	}
+	select {
+	case ok := <-a.signal:
+		return ok, a.backend.Load()
+	case <-ctx.Done():
+	case <-time.After(time.Until(until)):
+	}
+	// Only the winner may read client data. An abandoned handler must release its upstream.
+	a.state.CompareAndSwap(0, 2)
+	return a.state.Load() == 1, a.backend.Load()
+}
+func targetRefused(c net.Conn) {
+	if a, ok := c.(*attempt45); ok {
+		a.backend.Store(true)
+	}
+}
+func routeOne(ctx context.Context, c net.Conn, port int, lanes []*lane) bool {
+	end := time.Now().Add(routeBudget)
+	// Keep configured priority within each class. Even when all are cooling,
+	// try each once, with bounded parallelism and a shared absolute deadline.
+	if len(lanes) > 3 {
+		return false
+	}
+	var order [3]*lane
+	n, normal := 0, 0
+	now := time.Now().UnixNano()
+	for _, l := range lanes {
+		if l.retry.Load() <= now {
+			order[n] = l
+			n++
+		} else {
+			order[len(lanes)-1-normal] = l
+			normal++
+		}
+	}
+	for i, j := n, len(lanes)-1; i < j; i, j = i+1, j-1 {
+		order[i], order[j] = order[j], order[i]
+	}
+nextLane:
+	for i, l := range order[:len(lanes)] {
+		if ctx.Err() != nil || time.Until(end) <= 0 {
+			return false
+		}
+		if i >= n {
+			limit := time.Now().Add(300 * time.Millisecond)
+			for l.busy.Add(1) > 4 {
+				l.busy.Add(-1)
+				if ctx.Err() != nil || time.Now().After(end) {
+					return false
+				}
+				if time.Now().After(limit) {
+					continue nextLane
+				}
+				time.Sleep(10 * time.Millisecond)
+			}
+		}
+		left := len(lanes) - i
+		if i < n {
+			left = n - i
+			if normal > 0 {
+				left++
+			}
+		}
+		until := time.Now().Add(time.Until(end) / time.Duration(left))
+		l.pending.Add(1)
+		ok, backend := l.dispatch(ctx, c, port, until)
+		l.pending.Add(-1)
+		if i >= n {
+			l.busy.Add(-1)
+		}
+		if ok {
+			l.success.Add(1)
+			l.healthy()
+			return true
+		}
+		if ctx.Err() != nil {
+			return false
+		}
+		l.failed.Add(1)
+		if !backend {
+			l.bad()
+		}
+	}
+	return false
+}
+func (l *lane) probe(ctx context.Context) bool {
+	a, b := net.Pipe()
+	defer b.Close()
+	defer a.Close()
+	end := time.Now().Add(4 * time.Second)
+	b.SetDeadline(end)
+	ok, _ := l.dispatch(ctx, a, 0, end)
+	if !ok {
+		return false
+	}
+	if putByte(b, 33) != nil {
+		return false
+	}
+	v, e := exchange(b, sample{}, 0)
+	if e != nil {
+		return false
+	}
+	l.rtt.Store(max(1, int64(v.RTT*1000)))
+	return true
+}
+func (l *lane) monitor(ctx context.Context, index int) {
+	poll := time.NewTicker(time.Second)
+	defer poll.Stop()
+	next := time.Now().Add(time.Duration(2+index) * time.Second)
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case now := <-poll.C:
+			if l.queues[0] == nil {
+				continue
+			}
+			if l.streak.Load() > 0 && next.After(now.Add(3*time.Second)) {
+				next = now.Add(time.Second)
+			}
+			if now.Before(next) {
+				continue
+			}
+			l.probes.Add(1)
+			ok := l.probe(ctx)
+			if ok {
+				l.healthy()
+				next = time.Now().Add(30 * time.Second)
+			} else {
+				l.bad()
+				next = time.Now().Add(3 * time.Second)
+			}
+		}
+	}
+}
+func (l *lane) report() {
+	log.Printf("Health %s state=%s pending=%d served=%d failed=%d probes=%d last_rtt_ms=%.2f", l.label, l.state(), l.pending.Load(), l.success.Load(), l.failed.Load(), l.probes.Load(), float64(l.rtt.Load())/1000)
+}
+func laneName(i int, x startData) string {
+	return fmt.Sprintf("route=%d/%s/%s", i+1, direction(x.Args[0] == "portal"), label(x.Mode))
+}

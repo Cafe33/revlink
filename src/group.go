@@ -103,8 +103,11 @@ func (p pair) launchGroup(ctx context.Context, s selection, root, host string) (
 // A connection belongs to exactly one path. No application bytes are read before claim.
 type attempt45 struct {
 	net.Conn
-	state  atomic.Int32
-	signal chan bool
+	state   atomic.Int32
+	signal  chan bool
+	stop    chan struct{}
+	until   time.Time
+	backend atomic.Bool
 }
 
 func (a *attempt45) Close() error {
@@ -122,6 +125,10 @@ func claim(c net.Conn) bool {
 	if !ok {
 		return true
 	}
+	if !a.until.IsZero() && time.Now().After(a.until) {
+		a.Close()
+		return false
+	}
 	if !a.state.CompareAndSwap(0, 1) {
 		return false
 	}
@@ -130,10 +137,6 @@ func claim(c net.Conn) bool {
 }
 
 type dispatchKey struct{}
-type lane struct {
-	queues map[int]*edgeQueue
-	retry  atomic.Int64
-}
 
 func customerListener(ctx context.Context, port int, addr string) (net.Listener, error) {
 	if l, ok := ctx.Value(dispatchKey{}).(*lane); ok {
@@ -144,45 +147,6 @@ func customerListener(ctx context.Context, port int, addr string) (net.Listener,
 		return q, nil
 	}
 	return net.Listen("tcp4", addr)
-}
-func routeOne(ctx context.Context, c net.Conn, port int, lanes []*lane) bool {
-	for i, l := range lanes {
-		if time.Now().UnixNano() < l.retry.Load() {
-			continue
-		}
-		q := l.queues[port]
-		if q == nil {
-			continue
-		}
-		a := &attempt45{Conn: c, signal: make(chan bool, 1)}
-		select {
-		case q.in <- a:
-		case <-q.done:
-			continue
-		case <-ctx.Done():
-			return false
-		case <-time.After(250 * time.Millisecond):
-			continue
-		}
-		select {
-		case ok := <-a.signal:
-			if ok {
-				return true
-			}
-		case <-ctx.Done():
-			a.Close()
-			return false
-		case <-time.After(3 * time.Second):
-			if !a.state.CompareAndSwap(0, 2) && a.state.Load() == 1 {
-				return true
-			}
-		}
-		until := time.Now().Add(5 * time.Second).UnixNano()
-		if l.retry.Swap(until) < time.Now().UnixNano() {
-			log.Printf("Balancer: route %d unavailable, retry in 5s", i+1)
-		}
-	}
-	return false
 }
 
 type groupConfig struct {
@@ -219,12 +183,14 @@ func groupEntry(ctx context.Context, root string) error {
 	lanes := make([]*lane, len(g.Entries))
 	errc := make(chan error, len(ls)+len(lanes))
 	for i, x := range g.Entries {
-		l := &lane{queues: map[int]*edgeQueue{}}
+		l := &lane{queues: map[int]*edgeQueue{}, label: laneName(i, x)}
 		lanes[i] = l
 		for _, p := range ports {
 			l.queues[p] = newQueue()
 		}
 		child := context.WithValue(ctx, dispatchKey{}, l)
+		go l.monitor(ctx, i)
+		go pulse(ctx, l.report)
 		go func() {
 			defer func() {
 				for _, q := range l.queues {
@@ -251,6 +217,8 @@ func groupEntry(ctx context.Context, root string) error {
 		}()
 	}
 	slots := make(chan struct{}, 1024)
+	var dropped atomic.Uint64
+	go pulse(ctx, func() { log.Printf("Health balancer pending=%d rejected=%d", len(slots), dropped.Load()) })
 	for i, l := range ls {
 		go func() {
 			for {
@@ -268,6 +236,7 @@ func groupEntry(ctx context.Context, root string) error {
 						}
 					}()
 				default:
+					dropped.Add(1)
 					c.Close()
 				}
 			}

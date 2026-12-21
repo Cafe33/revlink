@@ -85,7 +85,7 @@ func main() {
 	case "preview":
 		err = preview()
 	case "version":
-		fmt.Println("RevLink v4.5.2")
+		fmt.Println("RevLink v4.5.3")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -408,7 +408,7 @@ func portal(ctx context.Context, args []string) error {
 	var ipMu sync.Mutex
 	byIP := make(map[string]int)
 	previousDown, previousUp, previousAt := uint64(0), uint64(0), time.Now()
-	go periodic(ctx, func() {
+	go pulse(ctx, func() {
 		now := time.Now()
 		d, u := down.Load(), up.Load()
 		period := now.Sub(previousAt).Seconds()
@@ -497,22 +497,32 @@ func portal(ctx context.Context, args []string) error {
 					<-userSlots
 				}()
 				defer closeOnCancel(ctx, c)()
-				wait := time.NewTimer(8 * time.Second)
+				end := attemptDeadline(c)
+				wait := time.NewTimer(time.Until(end))
 				defer wait.Stop()
 				for {
 					select {
 					case <-ctx.Done():
 						return
+					case <-attemptStop(c):
+						return
 					case <-wait.C:
-						missed.Add(1)
-						log.Print("No ready Bridge socket for client")
+						missNotice(missed.Add(1))
 						return
 					case next := <-idle:
+						if obsolete(c) || time.Now().After(end) {
+							select {
+							case idle <- next:
+							default:
+								next.conn.Close()
+							}
+							return
+						}
 						if time.Now().After(next.expires) {
 							next.conn.Close()
 							continue
 						}
-						next.conn.SetDeadline(time.Now().Add(4 * time.Second))
+						next.conn.SetDeadline(time.Now().Add(min(4*time.Second, time.Until(end))))
 						var writeErr error
 						if multi {
 							frame := [3]byte{openMultiStream}
@@ -528,18 +538,23 @@ func portal(ctx context.Context, args []string) error {
 						ready, err := readByte(next.conn)
 						if err != nil || ready != targetOK {
 							next.conn.Close()
+							if ready == targetBusy {
+								return
+							}
 							if ready == targetFailed {
+								targetRefused(c)
 								log.Print("Bridge could not connect to its target")
 								return
 							}
 							continue
 						}
 						next.conn.SetDeadline(time.Time{})
-						served.Add(1)
 						if !claim(c) {
 							next.conn.Close()
 							return
 						}
+						served.Add(1)
+						defer next.conn.Close()
 						if relay(ctx, c, next.conn, *streamIdle, &down, &up) {
 							idleClosed.Add(1)
 						}
@@ -570,7 +585,14 @@ func sweepIdle(ctx context.Context, idle chan idleConn) {
 	for {
 		select {
 		case <-ctx.Done():
-			return
+			for {
+				select {
+				case item := <-idle:
+					item.conn.Close()
+				default:
+					return
+				}
+			}
 		case now := <-ticker.C:
 			for remaining := len(idle); remaining > 0; remaining-- {
 				select {
@@ -675,22 +697,28 @@ func bridge(ctx context.Context, args []string) error {
 	}
 	log.Printf("Bridge dialing %s, target %s, ready goal %d, active limit %d, sni=%q", *peer, destination, *pool, *maxActive, name)
 	var authenticated atomic.Bool
-	var readyCount atomic.Int64
+	var readyCount, goal atomic.Int64
+	cfg, managed := ctx.Value(bridgeContextKey{}).(bridgeConfig)
+	size := poolFor(*pool, managed && !cfg.Probe)
+	goal.Store(int64(size.goal))
 	var opened, full, failures, idleClosed atomic.Uint64
 	active := make(chan struct{}, *maxActive)
-	go periodic(ctx, func() {
-		log.Printf("Bridge ready=%d active=%d opened=%d full=%d target_errors=%d idle_closed=%d",
-			readyCount.Load(), len(active), opened.Load(), full.Load(), failures.Load(), idleClosed.Load())
+	if size.ceiling > size.floor {
+		go size.manage(ctx, &goal, &readyCount, active, &opened)
+	}
+	go pulse(ctx, func() {
+		log.Printf("Bridge ready=%d goal=%d active=%d opened=%d full=%d target_errors=%d idle_closed=%d",
+			readyCount.Load(), goal.Load(), len(active), opened.Load(), full.Load(), failures.Load(), idleClosed.Load())
 	})
-	for i := 0; i < *pool; i++ {
+	for i := 0; i < size.ceiling; i++ {
 		go func(worker int) {
 			select {
 			case <-ctx.Done():
 				return
-			case <-time.After(time.Duration(worker) * 40 * time.Millisecond):
+			case <-time.After(time.Duration(worker%8) * 35 * time.Millisecond):
 			}
 			backoff := 300 * time.Millisecond
-			for ctx.Err() == nil {
+			for waitForDemand(ctx, worker, &goal) {
 				err := bridgeOnce(ctx, *peer, *target, allowed, token, dialer, &authenticated, &readyCount, active, &opened, &full, &failures, *streamIdle, &idleClosed)
 				if err == nil {
 					backoff = 300 * time.Millisecond
@@ -701,7 +729,7 @@ func bridge(ctx context.Context, args []string) error {
 				} else if worker == 0 && ctx.Err() == nil {
 					log.Printf("Bridge retry in %s: %v", backoff, err)
 				}
-				delay := time.NewTimer(backoff + time.Duration(worker*30)*time.Millisecond)
+				delay := time.NewTimer(backoff + time.Duration((worker*37)%220)*time.Millisecond)
 				if backoff < 5*time.Second {
 					backoff = min(2*backoff, 5*time.Second)
 				}
