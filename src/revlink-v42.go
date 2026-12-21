@@ -47,13 +47,23 @@ const (
 	openMultiStream byte = 7
 )
 
+func failCommand(v any) {
+	fmt.Fprintln(os.Stderr, "Error:", v)
+	os.Exit(1)
+}
+
 func main() {
-	resources454()
+	if interactiveCommand(os.Args) {
+		// Terminal output belongs to the UI. Services run in separate processes.
+		log.SetOutput(io.Discard)
+	} else {
+		resources454()
+	}
 	log.SetFlags(log.LstdFlags | log.Lmicroseconds)
 	if value := os.Getenv("REVLINK_COPY_KIB"); value != "" {
 		kb, err := strconv.Atoi(value)
 		if err != nil || (kb != 32 && kb != 64 && kb != 128) {
-			log.Fatal("REVLINK_COPY_KIB must be 32, 64 or 128")
+			failCommand("REVLINK_COPY_KIB must be 32, 64 or 128")
 		}
 		copyBytes = kb * 1024
 	}
@@ -63,7 +73,7 @@ func main() {
 			return
 		}
 		if err := runMenu(); err != nil {
-			log.Fatal(err)
+			failCommand(err)
 		}
 		return
 	}
@@ -86,7 +96,7 @@ func main() {
 	case "preview":
 		err = preview()
 	case "version":
-		fmt.Println("RevLink v4.5.4")
+		fmt.Println("RevLink v4.5.5")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -113,7 +123,7 @@ func main() {
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
 	if err != nil {
-		log.Fatal(err)
+		failCommand(err)
 	}
 }
 
@@ -405,7 +415,7 @@ func portal(ctx context.Context, args []string) error {
 		addresses = append(addresses, entry.listener.Addr().String())
 	}
 	log.Printf("Portal ready: Bridge %s, clients %s", link.Addr(), strings.Join(addresses, ", "))
-	var served, missed, rejected, rejectedIP, idleClosed, down, up atomic.Uint64
+	var served, missed, rejected, rejectedIP, idleClosed, down, up, renewSeq atomic.Uint64
 	var ipMu sync.Mutex
 	byIP := make(map[string]int)
 	previousDown, previousUp, previousAt := uint64(0), uint64(0), time.Now()
@@ -447,7 +457,7 @@ func portal(ctx context.Context, args []string) error {
 					c.Close()
 					return
 				}
-				expiry := time.Now().Add(idleLifetime)
+				expiry := time.Now().Add(spareLife(*transport, renewSeq.Add(1)))
 				c.SetDeadline(expiry)
 				select {
 				case idle <- idleConn{c, expiry}:
@@ -785,13 +795,14 @@ func bridgeOnce(ctx context.Context, peer, target string, allowed map[uint16]boo
 	if authenticated.CompareAndSwap(false, true) {
 		log.Print("Authenticated Portal TLS link")
 	}
-	c.SetDeadline(time.Now().Add(idleLifetime + time.Second))
+	idleStarted := time.Now()
+	c.SetDeadline(idleStarted.Add(idleLifetime + time.Second))
 	readyCount.Add(1)
 	b, err = readByte(c)
 	readyCount.Add(-1)
 	if err != nil {
 		var timeout net.Error
-		if errors.As(err, &timeout) && timeout.Timeout() {
+		if (errors.As(err, &timeout) && timeout.Timeout()) || (dialer.mode == "reality" && errors.Is(err, io.EOF) && time.Since(idleStarted) >= 37*time.Second) {
 			return errIdleRenew
 		}
 		return err

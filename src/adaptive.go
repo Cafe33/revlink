@@ -51,9 +51,9 @@ func (s poolSizer) manage(ctx context.Context, goal, ready *atomic.Int64, active
 			n := opened.Load()
 			want := s.adjust(int(ready.Load()), len(active), n-prev)
 			if constrained.Load() {
-				want = s.floor
+				want = min(8, s.floor)
 			}
-			want = min(want, max(s.floor, cap(active)-len(active)))
+			want = min(want, max(min(8, s.floor), cap(active)-len(active)))
 			goal.Store(int64(want))
 			prev = n
 		}

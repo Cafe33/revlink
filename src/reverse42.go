@@ -63,6 +63,9 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 	probe := len(s.Ports) == 0
 	ports := formatPorts(s.Ports)
 	pool := "8"
+	if s.Mode == "reality" {
+		pool = strconv.Itoa(max(8, min(16, readyCeiling)))
+	}
 	if probe {
 		ports = "1"
 		pool = "1"
