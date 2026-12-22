@@ -22,7 +22,7 @@ func TestPairing(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false, 0, "", ""}
 	p.Split = true
 	pub := p
 	pub.Iran = "198.51.100.1"
@@ -135,7 +135,7 @@ func TestReverseCommit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false, 0, "", ""}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""
@@ -204,7 +204,7 @@ func TestRealityDirectCommit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false, 0, "", ""}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""
@@ -287,7 +287,7 @@ func TestRealityReverseCommit(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false}
+	p := pair{"127.0.0.1", "127.0.0.1", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Unix() + 160, "", false, false, false, 0, "", ""}
 	pub := p
 	pub.IP = "192.0.2.1"
 	pub.GRE = ""

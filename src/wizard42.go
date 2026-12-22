@@ -136,7 +136,7 @@ func createNamed(cf bool, iran, name string) error {
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", ""}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
@@ -212,8 +212,9 @@ func (m *menuReader) pending() error {
 func printRow(s sample) {
 	fmt.Printf("%-8s %-12s %8.2f ms %10.1f %10.1f %9.1f\n", direction(s.Reverse), label(s.Mode), s.RTT, s.Down, s.Up, s.score())
 }
-func pretty(s sample) string { return direction(s.Reverse) + " / " + label(s.Mode) }
-func (m *menuReader) joinAgent() error {
+func pretty(s sample) string           { return direction(s.Reverse) + " / " + label(s.Mode) }
+func (m *menuReader) joinAgent() error { return m.joinWith(nil) }
+func (m *menuReader) joinWith(old *record) error {
 	input, e := m.read("Private RV45 / RV42 code: ")
 	if e != nil {
 		return e
@@ -246,9 +247,13 @@ func (m *menuReader) joinAgent() error {
 	if e = p.begin(); e != nil {
 		return fmt.Errorf("pairing: %w", e)
 	}
+	p.domainName = name
 	chosen, yes, e := p.ranking(m, name)
 	if e != nil || !yes {
 		return e
+	}
+	if old != nil {
+		return m.applyRoute(*old, p, chosen)
 	}
 	prompt := "Customer TCP ports (6009,6010,443): "
 	if p.cloud() {
@@ -288,7 +293,7 @@ func (m *menuReader) joinAgent() error {
 		return attach(p, selection{Mode: chosen.Mode, SNI: chosen.Name, Edge: chosen.Edge, Ports: ports, Reverse: chosen.Reverse}, chosen.Name)
 	}
 }
-func attach(p pair, s selection, name string) error {
+func attach(p pair, s selection, name string, created ...*string) error {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return err
@@ -359,6 +364,13 @@ func attach(p pair, s selection, name string) error {
 			return e
 		}
 		args = []string{"entry", file}
+	}
+	if e = p.saveRoute(root, &s); e != nil {
+		removeCreatedFiles(r.Name)
+		return e
+	}
+	if len(created) > 0 {
+		*created[0] = r.Name + ".service"
 	}
 	if e = installUnit(r, args); e != nil {
 		return e

@@ -93,10 +93,12 @@ func main() {
 		err = groupEntry(ctx, os.Args[2])
 	case "trial":
 		err = trial(ctx, os.Args[2:])
+	case "panel-preview":
+		err = panelPreview()
 	case "preview":
 		err = preview()
 	case "version":
-		fmt.Println("RevLink v4.5.5")
+		fmt.Println("RevLink v4.5.6")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":

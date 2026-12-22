@@ -101,7 +101,9 @@ func (m *menuReader) speed() error {
 	if e != nil || i > len(items) {
 		return e
 	}
-	item := items[i-1]
+	return m.speedFor(items[i-1])
+}
+func (m *menuReader) speedFor(item record) error {
 	j, e := m.choice("Select load. This can consume several GB", "5 seconds, 1 stream", "15 seconds, 4 streams", "30 seconds, 4 streams", "RTT + download + upload (quick)", "Sustained down + up (up to 6s and 1 GiB per direction, both ends v4.4+)", "Cancel")
 	if e != nil || j == 6 {
 		return e

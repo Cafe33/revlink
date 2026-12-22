@@ -31,9 +31,14 @@ type pair struct {
 	back                bool
 	light               bool
 	Split               bool `json:"Split,omitempty"`
+	ctrl                int
+	renew, domainName   string
 }
 type activeKey struct{}
 type selection struct {
+	Callback       bool   `json:",omitempty"`
+	Renew          string `json:",omitempty"`
+	DataBase       int    `json:",omitempty"`
 	Reverse        bool
 	Peer, Pin, SNI string
 	Session        string
@@ -60,7 +65,8 @@ func goodIP(s string) bool {
 	a, e := netip.ParseAddr(s)
 	return e == nil && a.Is4() && a.IsGlobalUnicast() && !a.IsLoopback()
 }
-func decodePair(s string) (pair, error) {
+func decodePair(s string) (pair, error) { return parseCode(s, false) }
+func parseCode(s string, saved bool) (pair, error) {
 	var p pair
 	if len(s) > 2048 || (!strings.HasPrefix(s, "RV45.") && !strings.HasPrefix(s, "RV42.")) {
 		return p, errors.New("expected RV45 or RV42 code")
@@ -85,7 +91,7 @@ func decodePair(s string) (pair, error) {
 	if p.Iran != "" && (!publicIran(p.Iran) || p.Iran == p.IP || p.Base > 65523 || p.cloud()) {
 		return p, errors.New("invalid pairing addresses")
 	}
-	if time.Now().Unix() > p.Until {
+	if !saved && time.Now().Unix() > p.Until {
 		return p, errors.New("code expired. Create a new code")
 	}
 	return p, nil
@@ -103,7 +109,15 @@ func (p pair) addr(m string) string {
 	}
 	return net.JoinHostPort(ip, strconv.Itoa(port))
 }
-func (p pair) call(s selection) error {
+func (p pair) call(s selection) error { return p.rpc(s, nil) }
+func (p pair) rpc(s selection, reply *response) error {
+	if p.ctrl > 0 {
+		s.DataBase = p.Base
+		p.Base = p.ctrl
+	}
+	if p.renew != "" {
+		s.Renew = p.renew
+	}
 	var c net.Conn
 	var e error
 	if p.back {
@@ -125,6 +139,9 @@ func (p pair) call(s selection) error {
 	}
 	if s.Mode == "icmp" {
 		fmt.Println("ICMP Kharej -> Iran:", answer.Note)
+	}
+	if reply != nil {
+		*reply = answer
 	}
 	if answer.Error != "" {
 		return errors.New(answer.Error)
@@ -250,12 +267,15 @@ func runAgent(ctx context.Context, p pair, root, host string) error {
 		if p.Split && p.Iran != "" {
 			s.Peer = p.Iran
 		}
-		l, e := p.launch(ctx, s, root, host)
+		data := p
+		if s.DataBase > 0 && p.Split {
+			data.Base = s.DataBase
+		}
+		l, e := data.launch(ctx, s, root, host)
 		if e != nil {
 			return e
 		}
-		defer l.stop()
-		return <-l.done
+		return maintain(ctx, p, root, host, l, s)
 	} else if !os.IsNotExist(e) {
 		return e
 	}
@@ -287,7 +307,15 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 	expire := time.AfterFunc(time.Until(deadline), func() { l.Close() })
 	defer expire.Stop()
 	cfg := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}
+	maint, _ := ctx.Value(maintenanceKey{}).(*maintenance)
 	var active *live
+	var staged selection
+	var testBase int
+	var idle <-chan time.Time
+	var liveDone <-chan error
+	if maint != nil {
+		liveDone = maint.current.done
+	}
 	defer func() { active.close() }()
 	// Bound TLS handshakes, serialize authenticated reconfiguration only.
 	type incoming struct {
@@ -308,6 +336,10 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			c.Close()
 			return
 		}
+		if maint != nil && !authorizedRenew(req.Select, p.renew, maint.config.Ports) {
+			c.Close()
+			return
+		}
 		if edge, ok := raw.(*namedEdge); ok {
 			req.Select.SNI = edge.name
 		}
@@ -322,7 +354,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		var pending sync.WaitGroup
 		defer pending.Wait()
 		defer finish()
-		if p.Iran != "" && !p.cloud() {
+		if p.Iran != "" && !p.cloud() && (maint == nil || maint.config.Callback) {
 			pending.Add(1)
 			go func() { defer pending.Done(); p.offer(callbackCtx, handle) }()
 		}
@@ -341,7 +373,26 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			go func() { defer func() { <-slots; pending.Done() }(); handle(raw) }()
 		}
 	}()
-	for in := range inputs {
+	for {
+		var in incoming
+		select {
+		case err := <-liveDone:
+			maint.current.stop()
+			maint.current = nil
+			return err
+		case <-idle:
+			active.close()
+			active = nil
+			idle = nil
+			testBase = 0
+			staged = selection{}
+			continue
+		case item, ok := <-inputs:
+			if !ok {
+				return nil
+			}
+			in = item
+		}
 		in.c.SetDeadline(time.Now().Add(14 * time.Second))
 		s := in.cmd
 		if ctx.Value(trialKey{}) == true && (len(s.Group) > 0 || s.Edge != 0 || len(s.Ports) != 0 || s.Mode != "pause" && !cloudMode(s.Mode) && !isKCP(s.Mode) && s.Mode != "tcp") {
@@ -369,12 +420,76 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			in.c.Close()
 			continue
 		}
+		data := p
+		if maint != nil {
+			respond := func(a response) { json.NewEncoder(in.c).Encode(a); in.c.Close() }
+			if s.Mode == "retest" {
+				base, err := freshSplit()
+				if err != nil {
+					respond(response{Error: err.Error()})
+					continue
+				}
+				active.close()
+				active = nil
+				staged = selection{}
+				testBase = base
+				idle = time.After(10 * time.Minute)
+				respond(response{Note: strconv.Itoa(base)})
+				continue
+			}
+			if s.Mode == "finalize" && testBase == 0 && s.DataBase != 0 && s.DataBase == maint.config.DataBase {
+				respond(response{})
+				continue
+			}
+			if testBase == 0 || s.DataBase != testBase {
+				respond(response{Error: "retest expired"})
+				continue
+			}
+			idle = time.After(10 * time.Minute)
+			data.Base = testBase
+			if hasNative(maint.config) && hasNative(s) {
+				respond(response{Error: "preserving active native interface"})
+				continue
+			}
+			if s.Mode == "finalize" {
+				if active != nil {
+					select {
+					case <-active.done:
+						active.stop()
+						active = nil
+					default:
+					}
+				}
+				if active == nil || len(staged.Ports) == 0 {
+					respond(response{Error: "no staged route"})
+					continue
+				}
+				if err := persist(filepath.Join(root, "selected.json"), staged); err != nil {
+					respond(response{Error: err.Error()})
+					continue
+				}
+				prev := maint.current
+				maint.current = active
+				maint.config = staged
+				liveDone = active.done
+				active = nil
+				staged = selection{}
+				testBase = 0
+				idle = nil
+				respond(response{})
+				prev.close()
+				continue
+			}
+		} else {
+			s.DataBase = 0
+		}
 		active.close()
 		active = nil
+		staged = selection{}
 		var reply response
 		if s.Mode != "pause" {
 			for attempt := 0; attempt < 5; attempt++ {
-				active, e = p.launch(ctx, s, root, host)
+				active, e = data.launch(ctx, s, root, host)
 				var op *net.OpError
 				if e == nil || !errors.As(e, &op) || op.Op != "listen" {
 					break
@@ -384,14 +499,16 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			if e != nil {
 				reply.Error = e.Error()
 			} else if len(s.Ports) > 0 {
-				if e = persist(filepath.Join(root, "selected.json"), s); e != nil {
+				if maint != nil {
+					staged = s
+				} else if e = persist(filepath.Join(root, "selected.json"), s); e != nil {
 					active.close()
 					active = nil
 					reply.Error = e.Error()
 				}
 			}
 		}
-		committed := reply.Error == "" && active != nil && len(s.Ports) > 0
+		committed := maint == nil && reply.Error == "" && active != nil && len(s.Ports) > 0
 		if committed && p.cloud() {
 			ctx.Value(cfKey{}).(*edgeHub).bind(s.SNI)
 		}
@@ -404,11 +521,9 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			log.Printf("Paired: %s %v", s.Mode, s.Ports)
 			run := active
 			active = nil
-			defer run.stop()
-			return <-run.done
+			return maintain(ctx, p, root, host, run, s)
 		}
 	}
-	return nil
 }
 func localIP(s string) bool {
 	ips, _ := net.InterfaceAddrs()

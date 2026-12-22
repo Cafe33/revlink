@@ -35,7 +35,7 @@ func TestProxiedRoutes(t *testing.T) {
 			if e := initKeys([]string{"--dir", keys}); e != nil {
 				t.Fatal(e)
 			}
-			p := pair{"example.com", "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), 443, time.Now().Unix() + 80, "", false, false, false}
+			p := pair{"example.com", "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), 443, time.Now().Unix() + 80, "", false, false, false, 0, "", ""}
 			if _, e := decodePair(p.encode()); e != nil {
 				t.Fatal(e)
 			}

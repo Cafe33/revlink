@@ -249,7 +249,7 @@ func groupEntry(ctx context.Context, root string) error {
 		return e
 	}
 }
-func installGroup(p pair, rows []sample, ports []int) error {
+func installGroup(p pair, rows []sample, ports []int, created ...*string) error {
 	r, e := newRecord("bridge", p.addr("tcp"))
 	if e != nil {
 		return e
@@ -303,7 +303,13 @@ func installGroup(p pair, rows []sample, ports []int) error {
 	if e = persist(filepath.Join(root, "routes.json"), cfg); e != nil {
 		return e
 	}
+	if e = p.saveRoute(root, &group); e != nil {
+		return e
+	}
 	keep = true
+	if len(created) > 0 {
+		*created[0] = r.Name + ".service"
+	}
 	if e = installUnit(r, []string{"group-entry", root}); e != nil {
 		return e
 	}

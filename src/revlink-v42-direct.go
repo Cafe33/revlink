@@ -315,7 +315,8 @@ func dialDirect(ctx context.Context, args []string) error {
 						default:
 						}
 						if time.Now().Before(item.expires) {
-							status, err := openUntil(item.conn, port, nil, end)
+							warmEnd := time.Now().Add(time.Until(end) / 2)
+							status, err := openUntil(item.conn, port, nil, warmEnd)
 							if err == nil && status == targetOK {
 								remote = item.conn
 								warmHits.Add(1)

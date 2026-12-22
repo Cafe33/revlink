@@ -1,0 +1,323 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strconv"
+	"strings"
+	"time"
+)
+
+type panelRow struct {
+	rec                                                                 record
+	short, role, ports, route, state, boot, mem, streams, rtt, down, up string
+}
+
+func cleanPanel(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r < 32 || r > 126 {
+			return '?'
+		}
+		return r
+	}, s)
+}
+func clipPanel(s string, n int) string {
+	s = cleanPanel(s)
+	if len(s) > n {
+		return s[:n-1] + "~"
+	}
+	return s
+}
+func panelData(r record, meta, stats string) panelRow {
+	role, ports, _ := strings.Cut(r.Kind, " ")
+	if ports == "" {
+		ports = "-"
+	}
+	name := r.Name
+	if len(name) > 8 {
+		name = name[len(name)-8:]
+	}
+	p := panelRow{r, name, role, ports, r.Transport, "unknown", "-", "-", "-", "-", "-", "-"}
+	for _, v := range strings.Fields(meta) {
+		k, s, _ := strings.Cut(v, "=")
+		switch k {
+		case "ActiveState":
+			p.state = s
+		case "UnitFileState":
+			p.boot = s
+		case "MemoryCurrent":
+			if n, e := strconv.ParseUint(s, 10, 64); e == nil {
+				p.mem = fmt.Sprintf("%.1f", float64(n)/1048576)
+			}
+		}
+	}
+	if p.state == "active" {
+		for _, line := range strings.Split(stats, "\n") {
+			if r.Transport == "Balancer" && !strings.Contains(line, "Resources active=") {
+				continue
+			}
+			for _, v := range strings.Fields(line) {
+				k, s, ok := strings.Cut(v, "=")
+				if !ok {
+					continue
+				}
+				if _, err := strconv.ParseFloat(s, 64); err != nil {
+					continue
+				}
+				switch k {
+				case "in_progress", "active":
+					p.streams = s
+				case "down_mbps":
+					p.down = s
+				case "up_mbps":
+					p.up = s
+				case "last_rtt_ms":
+					if s != "0.00" {
+						p.rtt = s
+					}
+				}
+			}
+		}
+	}
+	return p
+}
+func panelQuery(bin string, args ...string) string {
+	ctx, stop := context.WithTimeout(context.Background(), 2*time.Second)
+	defer stop()
+	data, _ := exec.CommandContext(ctx, bin, args...).Output()
+	return string(data)
+}
+func readPanelRow(r record) panelRow {
+	unit := r.Name + ".service"
+	meta := panelQuery("systemctl", "show", unit, "-p", "ActiveState,UnitFileState,MemoryCurrent,InvocationID")
+	var stats string
+	for _, s := range strings.Fields(meta) {
+		if id, ok := strings.CutPrefix(s, "InvocationID="); ok && len(id) == 32 && strings.Contains(meta, "ActiveState=active") {
+			stats = panelQuery("journalctl", "_SYSTEMD_INVOCATION_ID="+id, "--since", "45 seconds ago", "-n", "48", "-o", "cat", "--no-pager")
+		}
+	}
+	return panelData(displayState(r), meta, stats)
+}
+func panelState(s string) string {
+	switch s {
+	case "active":
+		return lime("● up       ")
+	case "inactive":
+		return muted("○ stopped  ")
+	case "failed":
+		return paint("1;91", "× failed   ")
+	}
+	return gold(fmt.Sprintf("%-11s", clipPanel(s, 11)))
+}
+func barPanel()                      { fmt.Println(muted("  " + strings.Repeat("─", 72))) }
+func panelKey(k, name string) string { return aqua("["+k+"]") + " " + name }
+func panelStart() {
+	if tty {
+		fmt.Print("\x1b[2J\x1b[H")
+	}
+	fmt.Println()
+	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
+		tag := []string{paint("1;97", "RevLink   /   4.5.6"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		if demo && i == 2 {
+			tag = gold("DEMO   /   SAMPLE DATA")
+		}
+		fmt.Println("  " + aqua([]string{"╭─╮", "├─┤", "╰─╯"}[i]) + "  " + paint("1;97", s) + "        " + tag)
+	}
+	barPanel()
+}
+func panelHome(rows []panelRow) {
+	panelStart()
+	up := 0
+	for _, p := range rows {
+		if p.state == "active" {
+			up++
+		}
+	}
+	fmt.Printf("  %-41s %s\n\n", "Tunnels", lime(fmt.Sprintf("%d online", up))+muted(fmt.Sprintf("   /   %d total", len(rows))))
+	fmt.Println(muted("  ID    NAME      ROLE     ROUTE              STATE      LIVE    RAM MiB"))
+	for i, p := range rows {
+		fmt.Printf("  %s  %-8s  %-7s  %-17s  %s%4s  %9s\n", aqua(fmt.Sprintf("[%02d]", i+1)), p.short, clipPanel(p.role, 7), clipPanel(p.route, 17), panelState(p.state), clipPanel(p.streams, 4), clipPanel(p.mem, 9))
+		fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 30) + muted("    Peer  ") + clipPanel(strings.TrimPrefix(p.rec.Endpoint, "paired "), 23))
+	}
+	if len(rows) == 0 {
+		fmt.Println("  No tunnels yet. Use [n] to create one.")
+	}
+	barPanel()
+	fmt.Println("  " + panelKey("#", "Open") + "   " + panelKey("n", "New") + "   " + panelKey("m", "Monitor") + "   " + panelKey("c", "Classic menu") + "   " + panelKey("q", "Quit"))
+	fmt.Println(muted("  Number or shortcut + Enter     /     Enter to refresh"))
+}
+func panelPair(a, b string) {
+	fmt.Printf("  %s%s\n", panelKey(a[:1], fmt.Sprintf("%-31s", a[1:])), panelKey(b[:1], b[1:]))
+}
+func panelDetail(p panelRow) {
+	panelStart()
+	fmt.Printf("  %s  %s   %s\n", paint("1;97", p.short), panelState(p.state), clipPanel(p.rec.Name, 45))
+	fmt.Printf("  %-10s%-26s%-12s%s\n", "Role", clipPanel(p.role, 25), "Boot", clipPanel(p.boot, 21))
+	fmt.Printf("  %-10s%-26s%-12s%s\n", "Route", clipPanel(p.route, 25), "RAM MiB", p.mem)
+	fmt.Printf("  %-10s%-26s%-12s%s\n", "Streams", p.streams, "RTT ms", p.rtt)
+	fmt.Printf("  %-10s%-26s%-12s%s\n", "Down Mbps", p.down, "Up Mbps", p.up)
+	fmt.Println("  Ports     " + clipPanel(p.ports, 60))
+	fmt.Println("  Endpoint  " + clipPanel(p.rec.Endpoint, 60))
+	barPanel()
+	fmt.Println("  " + paint("1;97", "OBSERVE                            SERVICE"))
+	panelPair("lRecent logs", "rRestart")
+	service := "sStart"
+	if p.state == "active" {
+		service = "sStop"
+	}
+	panelPair("dService status", service)
+	speed := "vSpeed test"
+	if !p.rec.Entry {
+		speed = "vSpeed test (Iran only)"
+	}
+	panelPair(speed, "eToggle boot")
+	panelPair("mMonitor", "pPort list")
+	if p.rec.Entry && p.state == "active" && (!p.rec.Reverse || p.rec.Wire == "balance") {
+		fmt.Println("  " + panelKey("a", "Check direct ports") + "                " + muted("TCP connect only"))
+	}
+	if p.rec.Entry && p.state == "active" {
+		fmt.Println("  " + panelKey("t", "Retest all & change route") + "          " + muted("Keep customer ports"))
+	}
+	barPanel()
+	fmt.Println("  " + panelKey("0", "Back") + "    " + muted("Enter to refresh") + "                  " + paint("1;91", "[x] Delete"))
+}
+func (m *menuReader) inspectPanel(r record) error {
+	for {
+		p := readPanelRow(r)
+		panelDetail(p)
+		k, e := m.read("  > ")
+		if e != nil {
+			return e
+		}
+		k = strings.ToLower(k)
+		unit := r.Name + ".service"
+		switch k {
+		case "0", "q":
+			return nil
+		case "":
+			continue
+		case "l":
+			e = systemPanelLog(unit)
+		case "d":
+			e = system("--no-pager", "status", unit)
+		case "p":
+			fmt.Println("  Ports  " + cleanPanel(p.ports))
+		case "m":
+			e = m.liveHealth()
+			if e == nil {
+				continue
+			}
+		case "a":
+			if r.Entry && p.state == "active" {
+				e = auditDirect(r)
+			}
+		case "t":
+			return m.retest(r)
+		case "v":
+			if !r.Entry || p.state != "active" {
+				e = errors.New("run this on an active Iran entry")
+			} else {
+				e = m.speedFor(r)
+			}
+		case "r", "s", "e", "x":
+			action := map[string]string{"r": "restart", "s": "start", "e": "enable", "x": "delete"}[k]
+			if k == "s" && p.state == "active" {
+				action = "stop"
+			}
+			if k == "e" && p.boot == "enabled" {
+				action = "disable"
+			}
+			answer, err := m.read("  Type " + action + " to confirm " + unit + " or Enter to cancel: ")
+			if err != nil {
+				return err
+			}
+			if answer != action {
+				continue
+			}
+			if k == "x" {
+				return removeUnit(r.Name)
+			}
+			e = system(action, unit)
+		default:
+			fmt.Println("  Choose a listed key.")
+		}
+		if e != nil {
+			fmt.Println("  ", e)
+		}
+		if _, err := m.read("  Enter to return "); err != nil {
+			return err
+		}
+	}
+}
+func systemPanelLog(unit string) error {
+	c := exec.Command("journalctl", "--no-pager", "-u", unit, "-n", "30")
+	c.Stdout = os.Stdout
+	c.Stderr = os.Stderr
+	return c.Run()
+}
+func (m *menuReader) dashboard() error {
+	for {
+		list, err := records()
+		if err != nil {
+			return err
+		}
+		rows := make([]panelRow, len(list))
+		for i, r := range list {
+			rows[i] = readPanelRow(r)
+		}
+		panelHome(rows)
+		k, e := m.read("  > ")
+		if e == io.EOF {
+			return nil
+		}
+		if e != nil {
+			return e
+		}
+		switch strings.ToLower(k) {
+		case "q", "0":
+			return nil
+		case "":
+			continue
+		case "c":
+			return classicMenu(m)
+		case "n":
+			var i int
+			i, e = m.choice("This server", "Kharej - generate code", "Iran - paste code", "Back")
+			if e == nil && i == 1 {
+				e = m.createUnified()
+			} else if e == nil && i == 2 {
+				e = m.joinAgent()
+			} else if i == 3 {
+				continue
+			}
+		case "m":
+			e = m.liveHealth()
+			if e == nil {
+				continue
+			}
+		default:
+			i, _ := strconv.Atoi(k)
+			if i > 0 && i <= len(list) {
+				e = m.inspectPanel(list[i-1])
+				if e == nil {
+					continue
+				}
+			} else {
+				e = errors.New("choose a tunnel number or a listed key")
+			}
+		}
+		if m.eof {
+			return nil
+		}
+		if e != nil {
+			fmt.Println("  ", e)
+		}
+		if _, e = m.read("  Enter to return "); e != nil {
+			return nil
+		}
+	}
+}

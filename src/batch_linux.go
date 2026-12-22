@@ -27,7 +27,9 @@ type tcpBatch struct {
 
 func (r *tcpBatch) ready(fd uintptr) bool {
 	if r.buf.p == nil {
-		if largeInUse.Add(int64(copyBytes)) <= scratchLimit.Load() {
+		if constrained.Load() {
+			r.buf = acquireScratch()
+		} else if largeInUse.Add(int64(copyBytes)) <= scratchLimit.Load() {
 			r.buf.p = relayBuffers.Get().(*[]byte)
 		} else {
 			largeInUse.Add(-int64(copyBytes))

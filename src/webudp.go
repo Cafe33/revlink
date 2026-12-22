@@ -229,12 +229,12 @@ func (l *linkListener) startWeb(mode, addr string, cfg *tls.Config) error {
 		}
 		go func() { webCopy(b, src); b.Close() }()
 		l.deliver(tls.Server(a, cfg))
+		rc := http.NewResponseController(w)
 		buf := acquireScratch()
 		defer buf.put()
 		for {
 			n, e := b.Read(*buf.p)
 			if n > 0 {
-				rc := http.NewResponseController(w)
 				rc.SetWriteDeadline(time.Now().Add(20 * time.Second))
 				if _, err := dst.Write((*buf.p)[:n]); err != nil {
 					return
@@ -412,7 +412,7 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 var wsPool sync.Pool
 
 func h2Settings() *http.HTTP2Config {
-	return &http.HTTP2Config{MaxReceiveBufferPerStream: 8 << 20, MaxReceiveBufferPerConnection: 32 << 20, MaxReadFrameSize: 128 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
+	return &http.HTTP2Config{MaxReceiveBufferPerStream: 16 << 20, MaxReceiveBufferPerConnection: 64 << 20, MaxReadFrameSize: 128 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
 }
 func (d *linkDialer) prepareWeb(ctx context.Context) {
 	if d.mode != "https" && d.mode != "h2c" && d.mode != "grpc" && d.mode != "cf-grpc" {

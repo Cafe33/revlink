@@ -102,6 +102,12 @@ var foreignNames = []string{"play.google.com", "www.microsoft.com", "www.apple.c
 var iranNames = []string{"www.digikala.com", "myket.ir", "divar.ir", "www.aparat.com"}
 
 func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
+	if p.ctrl != 0 && nativeLink(v.m) {
+		_, _, dev, _ := greEnds(p.Pin)
+		if _, err := net.InterfaceByName(dev); err == nil {
+			return sample{}, errors.New("native interface already in use, preserved during retest")
+		}
+	}
 	if p.cloud() {
 		s, e := p.testDirection(v.m, domainName, root, false)
 		s.Name = domainName
@@ -210,42 +216,55 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	return final, notes
 }
 func row45(i int, r sample) string {
-	tag := r.Name
-	if r.Edge > 0 {
-		tag = ":" + strconv.Itoa(r.Edge)
-	}
-	if len(tag) > 18 {
-		tag = tag[:15] + "..."
-	}
-	return fmt.Sprintf("%2d %-7s %-11s %5.1f %5.1f %7.1f %7.1f %-19s", i+1, direction(r.Reverse), label(r.Mode), r.RTT, r.Jitter, r.Down, r.Up, tag)
+	return fmt.Sprintf(" %2d  %-7s  %-12s %6.1f %6.1f %8.1f %8.1f %7.1f ", i+1, direction(r.Reverse), clipPanel(label(r.Mode), 12), r.RTT, r.Jitter, r.Down, r.Up, r.score())
 }
-func render45(rows []sample, group []sample, light ...bool) {
-	header("Choose a route")
-	if len(light) > 0 && light[0] {
-		fmt.Println(gold("  LIGHT TEST / ~2 Mbps cap per direction / not peak rates"))
+
+const batchSize = 6
+
+func pageCount(n int) int { return max(1, (n-3+batchSize-1)/batchSize) }
+func render45(rows, group []sample, light ...bool) {
+	routePage(rows, group, 0, len(light) > 0 && light[0])
+}
+func routePage(rows, group []sample, page int, light bool) {
+	header("Route ranking")
+	if light {
+		fmt.Println(gold("  LIGHT / ~2 Mbps cap"))
 	}
-	fmt.Println("  " + muted(" ID ROUTE   PROTOCOL     RTT   JIT    DOWN      UP  SNI / CF PORT"))
-	fmt.Println("  " + aqua("┌── TUNNEL TOP "+strings.Repeat("─", 56)+"┐"))
-	for i, r := range rows[:min(3, len(rows))] {
-		v := row45(i, r)
+	width := len(row45(0, sample{Mode: "tcp"}))
+	fmt.Printf("  %s   %d passed   %s\n", aqua("TOP 3"), len(rows), muted("RTT & jitter in ms   /   rates in Mbps"))
+	fmt.Println(muted(fmt.Sprintf("    ID  %-7s  %-12s %6s %6s %8s %8s %7s", "PATH", "PROTOCOL", "RTT", "JITTER", "DOWN", "UP", "SCORE")))
+	fmt.Println("  " + aqua("┌"+strings.Repeat("─", width)+"┐"))
+	for i, x := range rows[:min(3, len(rows))] {
+		v := row45(i, x)
 		if i == 0 {
 			v = lime(v)
 		}
 		fmt.Println("  " + aqua("│") + v + aqua("│"))
 	}
-	fmt.Println("  " + aqua("└"+strings.Repeat("─", 70)+"┘"))
-	for i := 3; i < len(rows); i++ {
+	fmt.Println("  " + aqua("└"+strings.Repeat("─", width)+"┘"))
+	start := 3 + page*batchSize
+	for i := start; i < min(start+batchSize, len(rows)); i++ {
 		fmt.Println("   " + row45(i, rows[i]))
 	}
+	if pageCount(len(rows)) > 1 {
+		fmt.Printf("  %s   %d / %d      %s    %s\n", muted("More routes"), page+1, pageCount(len(rows)), panelKey("p", "Previous"), panelKey("n", "Next"))
+	}
+	barPanel()
 	if len(rows) > 0 {
-		fmt.Println("  " + lime("BEST  1") + "  " + pretty(rows[0]) + muted("    RTT / jitter ms   rates Mbps"))
+		fmt.Println("  " + lime("[1] Recommended") + "   " + pretty(rows[0]) + "   " + muted(clipPanel(cleanPanel(rows[0].Name), 26)))
 	}
 	if len(group) >= 2 {
-		a := []string{}
-		for _, r := range group {
-			a = append(a, pretty(r))
+		var ids []string
+		for _, g := range group {
+			for i, x := range rows {
+				if g.Mode == x.Mode && g.Reverse == x.Reverse && g.Edge == x.Edge {
+					ids = append(ids, fmt.Sprintf("%d", i+1))
+					break
+				}
+			}
 		}
-		fmt.Printf("  %s  %s\n", gold(fmt.Sprintf("%d  Balancer", len(rows)+1)), strings.Join(a, " > "))
+		fmt.Printf("  %s      %s\n", gold(fmt.Sprintf("[%02d] Balancer", len(rows)+1)), strings.Join(ids, "  →  "))
+		fmt.Println("  " + aqua(fmt.Sprintf("[%d] Custom order", len(rows)+2)) + "  Choose 2 or 3 routes by priority")
 	}
 }
 func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
@@ -290,11 +309,23 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	if p.Iran != "" {
 		group = groupOptions(rows)
 	}
+	return m.chooseRank(rows, group, notes, p.light)
+}
+func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool) (sample, bool, error) {
+	page := 0
 	for {
-		render45(rows, group, p.light)
+		routePage(rows, group, page, light)
 		raw, e := m.read("  Route ID  /  D details  /  0 back   > ")
 		if e != nil || raw == "0" {
 			return sample{}, false, e
+		}
+		switch strings.ToLower(raw) {
+		case "n":
+			page = (page + 1) % pageCount(len(rows))
+			continue
+		case "p":
+			page = (page + pageCount(len(rows)) - 1) % pageCount(len(rows))
+			continue
 		}
 		if strings.EqualFold(raw, "d") {
 			header("Diagnostics")
@@ -307,6 +338,16 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 		i, _ := strconv.Atoi(raw)
 		if i > 0 && i <= len(rows) {
 			return rows[i-1], true, nil
+		}
+		if i == len(rows)+2 && len(group) >= 2 {
+			picks, err := m.customOrder(rows)
+			if err != nil {
+				return sample{}, false, err
+			}
+			if len(picks) == 0 {
+				continue
+			}
+			return sample{Picks: picks}, true, nil
 		}
 		if i == len(rows)+1 && len(group) >= 2 {
 			return sample{Picks: group}, true, nil

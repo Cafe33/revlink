@@ -197,9 +197,9 @@ func measure(ctx context.Context, m, addr, name, pin string, key []byte, ticks b
 	if e != nil {
 		return r, e
 	}
-	c, e := d.DialContext(ctx, "tcp", addr)
+	c, e := dialSetup(ctx, d, addr)
 	if e != nil {
-		return r, e
+		return r, fmt.Errorf("connect %s: %w", addr, e)
 	}
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(21 * time.Second))
@@ -239,7 +239,7 @@ func exchange(c net.Conn, r sample, ticks byte) (sample, error) {
 	}
 	r.Down, e = receiveBatch(c, ticks, &r.trace)
 	if e != nil {
-		return r, e
+		return r, fmt.Errorf("download: %w", e)
 	}
 	if e = putByte(c, 9); e != nil {
 		return r, e
@@ -248,7 +248,7 @@ func exchange(c net.Conn, r sample, ticks byte) (sample, error) {
 		return r, errors.New("upload not ready")
 	}
 	if e = sendBatch(c, ticks); e != nil {
-		return r, e
+		return r, fmt.Errorf("upload: %w", e)
 	}
 	e = binary.Read(c, binary.BigEndian, &r.Up)
 	return r, e

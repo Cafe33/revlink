@@ -94,6 +94,19 @@ func TestLinks(t *testing.T) {
 					time.Sleep(10 * time.Millisecond)
 				}
 				time.Sleep(450 * time.Millisecond)
+				if direct {
+					path := directPath{mode, addr, "", dir}
+					if mode == "reality" {
+						path.name = "test.example.org"
+					}
+					pp, _ := parsePorts(strings.Join(ports, ","))
+					blocked := 1
+					result, err := path.check(ctx, append(pp, blocked))
+					if err != nil || len(result) != 3 || result[0] != "OK" || result[1] != "OK" || result[2] != "target unavailable or not allowed" {
+						t.Fatalf("port check %v %v", result, err)
+					}
+					t.Log("direct access", result)
+				}
 				var wg sync.WaitGroup
 				for i := 0; i < 8; i++ {
 					wg.Add(1)
@@ -150,8 +163,12 @@ func TestLinks(t *testing.T) {
 					}
 					c.Close()
 				}
-				if calls.Load() != 8 {
-					t.Errorf("customer backend calls %d, want 8", calls.Load())
+				want := int32(8)
+				if direct {
+					want += 2
+				} // Two configured ports are also checked once each.
+				if calls.Load() != want {
+					t.Errorf("customer backend calls %d, want %d", calls.Load(), want)
 				}
 				for len(errs) > 0 {
 					t.Errorf("unexpected result: %v", <-errs)
