@@ -196,17 +196,8 @@ func displayState(r record) record {
 			r.Transport = "Balancer"
 		}
 		r.Kind = "Kharej " + formatPorts(s.Ports)
-		if s.Edge > 0 {
-			r.Endpoint = net.JoinHostPort(s.SNI, strconv.Itoa(s.Edge))
-		} else if cloudMode(s.Mode) && s.SNI != "" {
-			_, port, _ := net.SplitHostPort(r.Endpoint)
-			if port == "" {
-				port = "443"
-			}
-			r.Endpoint = net.JoinHostPort(s.SNI, port)
-		}
-		r.Endpoint = "paired " + r.Endpoint
 	}
+	r.Endpoint = "Peer: " + iranPeer(filepath.Join(stateRoot, r.Name), s)
 	return r
 }
 func (m *menuReader) pending() error {

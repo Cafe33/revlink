@@ -1,8 +1,23 @@
-# RevLink 4.5.9 | Linux
+# RevLink 4.5.12 | Linux
+
+## One installer for both roles
+
+Run as root on either host. This includes the dashboard. Upgrades can briefly disconnect sessions as managed services restart one at a time. Back up /etc/revlink-v42 before upgrading.
+
+```bash
+bash <(curl -fsSL https://raw.githubusercontent.com/Cafe33/revlink/main/install.sh)
+```
+
+Open again with `/opt/revlink-v42/revlink menu`. Use this command even if you previously installed the separate panel. No separate dashboard installation is needed.
+
+- Press **n** to add a tunnel. With no saved role or mixed roles, select Kharej or Iran.
+- On a Kharej host, **n** starts code generation. On Iran, **n** asks for the private code. Roles come from the saved tunnel records, including stopped tunnels.
+- Press **r** on the dashboard to choose the role manually.
+- On Kharej, **Peer** lists the configured Cloudflare domain when applicable, plus the saved Kharej and Iran addresses where available. These are configuration details, not live connectivity checks.
 
 ## Manual installation
 
-### RevLink 4.5.9 on both servers
+### RevLink 4.5.12 on both servers
 
 [Download revlink-main.zip](https://github.com/Cafe33/revlink/archive/refs/heads/main.zip) and upload it to `/root/` on each Linux server. Run as root with Bash, unzip, sha256sum and flock installed. The installer selects AMD64, ARM64 or ARMv7 automatically.
 
@@ -14,24 +29,6 @@
 
 If you already extracted the package, run `bash install-local.sh` from its root directory. Reopen the menu with `/opt/revlink-v42/revlink menu`.
 
-### Optional panel on Kharej only
-
-If RevLink 4.5.9 is already installed, you can skip the main installation. Upload [revlink-panel-4511.zip](https://raw.githubusercontent.com/Cafe33/revlink/main/revlink-panel-4511.zip) to `/root/` on Kharej and run as root. This leaves running tunnel services untouched.
-
-```bash
-( dir=$(mktemp -d) && unzip -q /root/revlink-panel-4511.zip -d "$dir" && cd "$dir" && bash install-panel.sh )
-```
-
-## Kharej dashboard 4.5.11
-
-[Download the panel with source](./revlink-panel-4511.zip) or run as root on an existing 4.5.9 Kharej host with curl and unzip installed.
-
-```bash
-bash <(curl -fsSL https://raw.githubusercontent.com/Cafe33/revlink/main/install-panel.sh)
-```
-
-Open again with `/opt/revlink-v42/revlink-panel menu`. The Peer field shows the configured Cloudflare domain first for Cloudflare routes and labels the Kharej IP, Iran hostname and Iran IP separately when available. Balancer entries can show multiple configured domains. It does not verify live connectivity. This optional dashboard leaves the service binary and running connections intact. The standard installer below still installs 4.5.9.
-
 ## Reverse Cloudflare
 Upgrade both hosts before generating a new RV45 code. Enter Iran's public IP or DNS-only hostname on Kharej. The next optional field accepts a separate proxied hostname pointing to Iran. Enter skips it. The Iranian side still accepts a separate optional Kharej hostname for direct tests. Reverse WSS and gRPC are measured after regular routes and before the final retests. D and R identify the two Cloudflare directions. A working independent pairing path remains necessary.
 
@@ -41,14 +38,14 @@ Run as root. Runtime rules on supported Linux hosts limit tunnel links to their 
 ## Route selection
 All successful routes appear in one continuous list. Direct routes come first, followed by Reverse and Cloudflare. Scores determine order within each section. The top three markers and the recommended route refer to the overall ranking. Enter the displayed ID for a single route, or use the IDs shown below the table for automatic balancing or custom priority. Scroll up in shorter terminals.
 
-## Upgrade from 4.5.6 through 4.5.8
+## Upgrade from 4.5.6 through 4.5.11
 Extract this ZIP into a new directory. On each host run as root:
 
     sha256sum -c SHA256SUMS && bash install-local.sh
 
 The dashboard uses /opt/revlink-v42/revlink menu. Existing revlink-v42 portal and bridge units and /etc/revlink-v42 metadata are reused in place. The installer restarts running managed services one at a time. Sessions may disconnect. A service that was stopped remains stopped. Keep a backup of /etc/revlink-v42 and your previous release. Run install-local.sh from that release to roll back. The separate Edge preview is left alone. Its settings are not imported. Avoid allocating its active ports twice.
 
-For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.9 files on main.
+For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.12 files on main.
 
 ## New pair
 1. On Kharej choose n then 1. Supply the actual public IPv4 of Iran or a DNS-only hostname resolving to it. The outbound source address must match. Copy the fresh private RV45 code securely. Do not post the code or key files. Old RV42 Cloudflare-only codes are for legacy connections and do not enable unified testing.

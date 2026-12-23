@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.9"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.12"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -141,6 +141,11 @@ func panelHome(rows []panelRow) {
 	fmt.Println(muted("  ID    NAME      ROLE     ROUTE              STATE      LIVE    RAM MiB"))
 	for i, p := range rows {
 		fmt.Printf("  %s  %-8s  %-7s  %-17s  %s%4s  %9s\n", aqua(fmt.Sprintf("[%02d]", i+1)), p.short, clipPanel(p.role, 7), clipPanel(p.route, 17), panelState(p.state), clipPanel(p.streams, 4), clipPanel(p.mem, 9))
+		if strings.HasPrefix(p.rec.Endpoint, "Peer: ") {
+			fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 55))
+			fmt.Println(muted("        Peer   ") + aqua(strings.ReplaceAll(strings.TrimPrefix(p.rec.Endpoint, "Peer: "), " | ", "\n               ")))
+			continue
+		}
 		fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 30) + muted("    Peer  ") + clipPanel(strings.TrimPrefix(p.rec.Endpoint, "paired "), 23))
 	}
 	if len(rows) == 0 {
@@ -148,7 +153,7 @@ func panelHome(rows []panelRow) {
 	}
 	barPanel()
 	fmt.Println("  " + panelKey("#", "Open") + "   " + panelKey("n", "New") + "   " + panelKey("m", "Monitor") + "   " + panelKey("c", "Classic menu") + "   " + panelKey("q", "Quit"))
-	fmt.Println(muted("  Number or shortcut + Enter     /     Enter to refresh"))
+	fmt.Println(muted("  [r] New with role selection    /    Enter to refresh"))
 }
 func panelPair(a, b string) {
 	fmt.Printf("  %s%s\n", panelKey(a[:1], fmt.Sprintf("%-31s", a[1:])), panelKey(b[:1], b[1:]))
@@ -161,7 +166,11 @@ func panelDetail(p panelRow) {
 	fmt.Printf("  %-10s%-26s%-12s%s\n", "Streams", p.streams, "RTT ms", p.rtt)
 	fmt.Printf("  %-10s%-26s%-12s%s\n", "Down Mbps", p.down, "Up Mbps", p.up)
 	fmt.Println("  Ports     " + clipPanel(p.ports, 60))
-	fmt.Println("  Endpoint  " + clipPanel(p.rec.Endpoint, 60))
+	if strings.HasPrefix(p.rec.Endpoint, "Peer: ") {
+		fmt.Println("  Peer      " + aqua(strings.ReplaceAll(strings.TrimPrefix(p.rec.Endpoint, "Peer: "), " | ", "\n               ")))
+	} else {
+		fmt.Println("  Endpoint  " + clipPanel(p.rec.Endpoint, 60))
+	}
 	barPanel()
 	fmt.Println("  " + paint("1;97", "OBSERVE                            SERVICE"))
 	panelPair("lRecent logs", "rRestart")
@@ -284,9 +293,13 @@ func (m *menuReader) dashboard() error {
 			continue
 		case "c":
 			return classicMenu(m)
-		case "n":
-			var i int
-			i, e = m.choice("This server", "Kharej - generate code", "Iran - paste code", "Back")
+		case "n", "r":
+			i := savedRole(list)
+			if i == 0 || strings.EqualFold(k, "r") {
+				i, e = m.choice("This server", "Kharej - generate code", "Iran - paste code", "Back")
+			} else {
+				fmt.Println("  Detected role / " + []string{"", "Kharej", "Iran"}[i])
+			}
 			if e == nil && i == 1 {
 				e = m.createUnified()
 			} else if e == nil && i == 2 {
