@@ -18,6 +18,68 @@ type pacedKCP struct {
 const udpStart = 64
 const udpMax = 4096
 
+// ICMP paths are lossy, rate limited and have a much larger RTT spread than
+// UDP. Use a wide window, a safe MTU and a pacer that keeps its floor.
+const (
+	icmpStart = 256
+	icmpFloor = 96
+	icmpMax   = 4096
+	icmpMTU   = 1280
+)
+
+// icmpPacer grows the KCP send window while the path keeps up and only backs
+// off after sustained RTT inflation. Unlike pacedKCP it never resets to the
+// start window after an idle period, so a speed test cannot collapse the
+// window for the connections that follow.
+type icmpPacer struct {
+	*kcp.UDPSession
+	mu    sync.Mutex
+	win   int
+	base  int
+	bytes int
+	slow  int
+	last  time.Time
+}
+
+func (p *icmpPacer) Write(b []byte) (int, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.win == 0 {
+		p.win = icmpStart
+		p.last = time.Now()
+		p.SetWindowSize(p.win, icmpMax)
+	}
+	n, e := p.UDPSession.Write(b)
+	p.bytes += n
+	now := time.Now()
+	rtt := int(p.GetSRTT())
+	if e != nil || rtt <= 0 || now.Sub(p.last) < max(10*time.Millisecond, time.Duration(rtt)*time.Millisecond) {
+		return n, e
+	}
+	if p.base == 0 || rtt < p.base {
+		p.base = rtt
+	}
+	next := p.win
+	if rtt > p.base*3/2 {
+		p.slow++
+		if p.slow >= 6 {
+			next = max(icmpFloor, p.win*7/8)
+			p.slow = 0
+			p.base = rtt
+		}
+	} else if p.bytes >= p.win*400 {
+		p.slow = 0
+		next = min(icmpMax, p.win+max(8, p.win/2))
+	}
+	if next != p.win {
+		p.SetWindowSize(next, icmpMax)
+		p.win = next
+	}
+	p.bytes = 0
+	p.last = now
+	return n, e
+}
+
 func (p *pacedKCP) Write(b []byte) (int, error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()

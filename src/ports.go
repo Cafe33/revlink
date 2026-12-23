@@ -14,6 +14,9 @@ var portModes = []string{"tcp", "game", "ws", "wss", "http", "https", "h2c", "gr
 const stride = 16
 
 func (p pair) port(m string, rev bool) int {
+	if m == "icmp" {
+		return 0
+	}
 	if !p.Split {
 		return p.Base + 1
 	}
@@ -71,5 +74,6 @@ func (p pair) portSummary() string {
 		}
 		out = append(out, fmt.Sprintf("  %-12s %5d     %5d%s", label(m), p.port(m, false), p.port(m, true), extra))
 	}
+	out = append(out, fmt.Sprintf("  %-12s %5s     %5s", label("icmp"), "-", "-"))
 	return strings.Join(out, "\n")
 }

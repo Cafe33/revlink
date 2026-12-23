@@ -53,8 +53,20 @@ func withFirewall(ctx context.Context, root string) context.Context {
 }
 func (f firewall) apply(r rule, add bool) (bool, error) {
 	ip, e := netip.ParseAddr(r.Source)
+	source := ip.String() + "/32"
+	cloud := false
+	if r.Port == r.End && r.Proto == "tcp" && allowedEdge("cf-ws", strconv.Itoa(r.Port)) {
+		for _, prefix := range edgeNets {
+			if prefix.Addr().Is4() && prefix.String() == r.Source {
+				cloud = true
+				source = r.Source
+				break
+			}
+		}
+	}
 	tag := filepath.Base(f.root)
-	if !unitID.MatchString(tag) || e != nil || !ip.Is4() || !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() || r.Port < 10000 || r.End > 65535 || r.End < r.Port || r.End > r.Port+2 || (r.Proto != "tcp" && r.Proto != "udp") {
+	icmpRule := r.Proto == "icmp" && r.Port == 0 && r.End == 0
+	if !unitID.MatchString(tag) || !cloud && (e != nil || !ip.Is4() || !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() || !icmpRule && r.Port < 10000) || r.End > 65535 || r.End < r.Port || r.End > r.Port+2 || (r.Proto != "tcp" && r.Proto != "udp" && !icmpRule) {
 		return false, errors.New("invalid managed firewall rule")
 	}
 	port := strconv.Itoa(r.Port)
@@ -62,10 +74,16 @@ func (f firewall) apply(r rule, add bool) (bool, error) {
 		port += "-" + strconv.Itoa(r.End)
 	}
 	tag += "-" + r.Proto + "-" + strconv.Itoa(r.Port)
+	if cloud {
+		tag += "-" + strings.ReplaceAll(source, "/", "-")
+	}
 	var out string
 	switch r.Backend {
 	case "firewalld":
-		rich := fmt.Sprintf("rule family=\"ipv4\" priority=\"-100\" source address=\"%s/32\" port port=\"%s\" protocol=\"%s\" accept", ip, port, r.Proto)
+		rich := fmt.Sprintf("rule family=\"ipv4\" priority=\"-100\" source address=\"%s\" port port=\"%s\" protocol=\"%s\" accept", source, port, r.Proto)
+		if icmpRule {
+			rich = fmt.Sprintf("rule family=\"ipv4\" priority=\"-100\" source address=\"%s\" protocol value=\"icmp\" accept", source)
+		}
 		out, e = f.run("firewall-cmd", "--query-rich-rule="+rich)
 		if out != "no" && out != "yes" {
 			return false, fmt.Errorf("firewalld query: %s %v", out, e)
@@ -79,7 +97,13 @@ func (f firewall) apply(r rule, add bool) (bool, error) {
 		}
 		out, e = f.run("firewall-cmd", action+rich)
 	case "iptables":
-		args := []string{"INPUT", "-s", ip.String() + "/32", "-p", r.Proto, "--dport", strings.ReplaceAll(port, "-", ":"), "-m", "comment", "--comment", tag, "-j", "ACCEPT"}
+		args := []string{"INPUT", "-s", source, "-p", r.Proto}
+		if icmpRule {
+			args = append(args, "--icmp-type", "echo-request")
+		} else {
+			args = append(args, "--dport", strings.ReplaceAll(port, "-", ":"))
+		}
+		args = append(args, "-m", "comment", "--comment", tag, "-j", "ACCEPT")
 		call := func(action string) (string, error) {
 			return f.run("iptables", append([]string{"-w", "2", action}, args...)...)
 		}
@@ -118,7 +142,11 @@ func (f firewall) apply(r rule, add bool) (bool, error) {
 			return false, nil
 		}
 		if add {
-			out, e = f.run("nft", "insert", "rule", "inet", "filter", "input", "ip", "saddr", ip.String(), r.Proto, "dport", port, "accept", "comment", "\""+tag+"\"")
+			if icmpRule {
+				out, e = f.run("nft", "insert", "rule", "inet", "filter", "input", "ip", "saddr", strings.TrimSuffix(source, "/32"), "icmp", "type", "echo-request", "accept", "comment", "\""+tag+"\"")
+			} else {
+				out, e = f.run("nft", "insert", "rule", "inet", "filter", "input", "ip", "saddr", strings.TrimSuffix(source, "/32"), r.Proto, "dport", port, "accept", "comment", "\""+tag+"\"")
+			}
 		} else {
 			out, e = f.run("nft", "delete", "rule", "inet", "filter", "input", "handle", handle)
 		}
@@ -154,6 +182,65 @@ func cleanRules(root string) error {
 	}
 	return errors.Join(errs...)
 }
+
+// Own only exact provider CIDRs on the temporary or selected HTTPS listener.
+func permitCloud(ctx context.Context, port int) func() {
+	f, ok := ctx.Value(fwKey{}).(firewall)
+	if !ok || f.backend == "" || !allowedEdge("cf-ws", strconv.Itoa(port)) {
+		return func() {}
+	}
+	var undo []func()
+	for i, prefix := range edgeNets {
+		if ctx.Err() != nil {
+			break
+		}
+		if !prefix.Addr().Is4() {
+			continue
+		}
+		r := rule{f.backend, prefix.String(), "tcp", port, port}
+		path := filepath.Join(f.root, fmt.Sprintf("firewall-cf-%d-%d.json", port, i))
+		added, e := f.apply(r, true)
+		if e != nil {
+			log.Printf("Cloudflare firewall %d: %v", port, e)
+			break
+		}
+		if !added {
+			continue
+		}
+		if e = persist(path, r); e != nil {
+			_, _ = f.apply(r, false)
+			log.Print("Cloudflare rule tracking failed: ", e)
+			break
+		}
+		undo = append(undo, func() {
+			if e := f.release(path, r); e != nil {
+				log.Print("Cloudflare cleanup: ", e)
+			}
+		})
+	}
+	return sync.OnceFunc(func() {
+		for _, fn := range undo {
+			fn()
+		}
+	})
+}
+
+type permitKey struct {
+	root string
+	rule rule
+}
+type permitState struct {
+	count int
+	path  string
+	rule  rule
+	f     firewall
+}
+
+var (
+	permitMu     sync.Mutex
+	activePermit = map[permitKey]*permitState{}
+)
+
 func permit(ctx context.Context, p pair, mode string) func() {
 	noop := func() {}
 	f, ok := ctx.Value(fwKey{}).(firewall)
@@ -162,6 +249,11 @@ func permit(ctx context.Context, p pair, mode string) func() {
 	}
 	port := p.port(mode, false)
 	r := rule{f.backend, p.Iran, "tcp", port, port}
+	name := fmt.Sprintf("firewall-%d.json", port)
+	if isICMP(mode) {
+		r = rule{f.backend, p.Iran, "icmp", 0, 0}
+		name = "firewall-icmp.json"
+	}
 	if nativeLink(mode) {
 		_, r.Source, _, _ = greEnds(p.Pin)
 	}
@@ -171,7 +263,18 @@ func permit(ctx context.Context, p pair, mode string) func() {
 	if mode == "udp-hop" {
 		r.End += 2
 	}
-	path := filepath.Join(f.root, fmt.Sprintf("firewall-%d.json", port))
+	// Several active paths can require the same rule (for example a direct
+	// and reverse ICMP member in one group, or two ICMP listeners). Keep one
+	// kernel rule per process and release it only when the last owner stops.
+	key := permitKey{f.root, r}
+	permitMu.Lock()
+	defer permitMu.Unlock()
+	st := activePermit[key]
+	if st != nil {
+		st.count++
+		return onceRelease(key, st)
+	}
+	path := filepath.Join(f.root, name)
 	added, e := f.apply(r, true)
 	if e != nil {
 		log.Printf("Firewall warning %s %d: %v", mode, port, e)
@@ -185,10 +288,36 @@ func permit(ctx context.Context, p pair, mode string) func() {
 		log.Print("firewall state: ", e, " rollback: ", err)
 		return noop
 	}
-	log.Printf("Firewall %s: allowed %s from %s on %d-%d", r.Backend, r.Proto, r.Source, port, r.End)
-	return sync.OnceFunc(func() {
-		if e := f.release(path, r); e != nil {
-			log.Print("firewall cleanup: ", e)
-		}
-	})
+	if isICMP(mode) {
+		log.Printf("Firewall %s: allowed icmp echo-request from %s", r.Backend, r.Source)
+	} else {
+		log.Printf("Firewall %s: allowed %s from %s on %d-%d", r.Backend, r.Proto, r.Source, port, r.End)
+	}
+	st = &permitState{count: 1, path: path, rule: r, f: f}
+	activePermit[key] = st
+	return onceRelease(key, st)
+}
+
+func onceRelease(key permitKey, st *permitState) func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			var last bool
+			permitMu.Lock()
+			st.count--
+			if st.count <= 0 {
+				if activePermit[key] == st {
+					delete(activePermit, key)
+				}
+				last = true
+			}
+			permitMu.Unlock()
+			if !last {
+				return
+			}
+			if e := st.f.release(st.path, st.rule); e != nil {
+				log.Print("firewall cleanup: ", e)
+			}
+		})
+	}
 }

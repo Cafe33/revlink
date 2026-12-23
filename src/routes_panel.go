@@ -164,6 +164,14 @@ func (m *menuReader) demoRetest(x *panelRow, instant ...bool) error {
 	} else {
 		rows, notes = liveRanking(todo, test)
 	}
+	for i, x := range rows {
+		if x.Mode == "cf-ws" {
+			rows[i].Edge = 8443
+		}
+		if x.Mode == "cf-grpc" {
+			rows[i].Edge = 443
+		}
+	}
 	s, ok, e := m.chooseRank(rows, groupOptions(rows), notes, false)
 	if e != nil || !ok {
 		return e

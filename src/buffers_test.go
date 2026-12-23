@@ -28,7 +28,7 @@ func TestRPCRecords(t *testing.T) {
 	var wire bytes.Buffer
 	w := rpcWriter{&wire}
 	var all []byte
-	for _, size := range []int{1, 128, 16384, 65536} {
+	for _, size := range []int{1, 128, 16384, 65536, 131072} {
 		v := bytes.Repeat([]byte{byte(size)}, size)
 		all = append(all, v...)
 		if _, e := w.Write(v); e != nil {

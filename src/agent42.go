@@ -84,7 +84,7 @@ func parseCode(s string, saved bool) (pair, error) {
 	hash, h := hex.DecodeString(p.Pin)
 	key, k := base64.RawURLEncoding.DecodeString(p.Token)
 	name, ne := domain(p.IP)
-	cloudOK := (p.IP == "" || ne == nil && name == p.IP) && p.GRE == "" && p.Base == 443
+	cloudOK := (p.IP == "" || ne == nil && name == p.IP) && p.GRE == "" && allowedEdge("cf-ws", strconv.Itoa(p.Base))
 	if h != nil || len(hash) != 32 || k != nil || len(key) != 32 || !cloudOK && (!goodIP(p.IP) || (p.GRE != "" && !goodIP(p.GRE)) || p.Base < 10000 || p.Base > 65532) {
 		return p, errors.New("invalid pairing fields")
 	}
@@ -129,7 +129,11 @@ func (p pair) rpc(s selection, reply *response) error {
 		return e
 	}
 	defer c.Close()
-	c.SetDeadline(time.Now().Add(16 * time.Second))
+	wait := 16 * time.Second
+	if s.Edge != 0 || len(s.Group) > 0 || s.Mode == "pause" {
+		wait = 45 * time.Second
+	}
+	c.SetDeadline(time.Now().Add(wait))
 	if e = json.NewEncoder(c).Encode(request{p.Token, s}); e != nil {
 		return e
 	}
@@ -137,7 +141,7 @@ func (p pair) rpc(s selection, reply *response) error {
 	if e = json.NewDecoder(io.LimitReader(c, 2048)).Decode(&answer); e != nil {
 		return e
 	}
-	if s.Mode == "icmp" {
+	if s.Mode == "icmp-ping" {
 		fmt.Println("ICMP Kharej -> Iran:", answer.Note)
 	}
 	if reply != nil {
@@ -393,9 +397,13 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			}
 			in = item
 		}
-		in.c.SetDeadline(time.Now().Add(14 * time.Second))
+		wait := 14 * time.Second
+		if in.cmd.Edge != 0 || len(in.cmd.Group) > 0 || in.cmd.Mode == "pause" {
+			wait = 43 * time.Second
+		}
+		in.c.SetDeadline(time.Now().Add(wait))
 		s := in.cmd
-		if ctx.Value(trialKey{}) == true && (len(s.Group) > 0 || s.Edge != 0 || len(s.Ports) != 0 || s.Mode != "pause" && !cloudMode(s.Mode) && !isKCP(s.Mode) && s.Mode != "tcp") {
+		if ctx.Value(trialKey{}) == true && (len(s.Group) > 0 || s.Edge != 0 || len(s.Ports) != 0 || s.Mode != "pause" && !cloudMode(s.Mode) && !isKCP(s.Mode) && !isICMP(s.Mode) && s.Mode != "tcp") {
 			json.NewEncoder(in.c).Encode(response{Error: "benchmark only"})
 			in.c.Close()
 			continue
@@ -409,12 +417,12 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		if a, ok := in.c.LocalAddr().(*net.TCPAddr); ok && a.Port == p.Base {
 			stopOffer()
 		}
-		if p.cloud() && s.Mode != "pause" && (!cloudMode(s.Mode) || s.Reverse) {
+		if p.cloud() && s.Mode != "pause" && (!allowedEdge(s.Mode, strconv.Itoa(p.Base)) || s.Reverse) {
 			json.NewEncoder(in.c).Encode(response{Error: "invalid cloud selection"})
 			in.c.Close()
 			continue
 		}
-		if s.Mode == "icmp" {
+		if s.Mode == "icmp-ping" {
 			note := icmpReport(s.Peer)
 			json.NewEncoder(in.c).Encode(response{Note: note})
 			in.c.Close()

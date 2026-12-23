@@ -16,7 +16,7 @@ import (
 
 func dialSetup(ctx context.Context, d *linkDialer, addr string) (net.Conn, error) {
 	c, e := d.DialContext(ctx, "tcp", addr)
-	if e == nil || ctx.Err() != nil {
+	if e == nil || ctx.Err() != nil || cloudMode(d.mode) {
 		return c, e
 	}
 	var ne net.Error

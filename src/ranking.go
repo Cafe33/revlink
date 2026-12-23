@@ -41,23 +41,35 @@ func (p pair) launchEdge(ctx context.Context, s selection, root, host string) (*
 	if e != nil {
 		return nil, e
 	}
-	ln, e := net.Listen("tcp", ":"+strconv.Itoa(s.Edge))
+	for _, customer := range s.Ports {
+		if customer == s.Edge {
+			return nil, errors.New("Cloudflare origin conflicts with customer port")
+		}
+	}
+	ln, e := net.Listen("tcp4", "0.0.0.0:"+strconv.Itoa(s.Edge))
 	if e != nil {
 		return nil, e
 	}
+	return p.serveHTTPS(ctx, s, root, host, n, edgeOnly{ln})
+}
+func (p pair) serveHTTPS(ctx context.Context, s selection, root, host, n string, ln net.Listener) (*live, error) {
 	h := newHub(n)
+	h.control.port = s.Edge
 	h.control.Close()
 	ctx, cancel := context.WithCancel(context.WithValue(ctx, cfKey{}, h))
 	srv := &http.Server{Handler: h, HTTP2: h2Settings(), TLSConfig: h.originTLS(), ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 90 * time.Second}
 	p.IP = n
+	p.Base = s.Edge
+	s.SNI = n
 	inner, e := p.runChosen(ctx, s, root, host)
 	if e != nil {
 		cancel()
 		ln.Close()
 		return nil, e
 	}
+	release := permitCloud(ctx, s.Edge)
 	go func() {
-		if e := srv.ServeTLS(edgeOnly{ln}, "", ""); e != nil && !errors.Is(e, http.ErrServerClosed) {
+		if e := srv.ServeTLS(ln, "", ""); e != nil && !errors.Is(e, http.ErrServerClosed) {
 			log.Println(e)
 			cancel()
 		}
@@ -69,6 +81,7 @@ func (p pair) launchEdge(ctx context.Context, s selection, root, host string) (*
 		cancel()
 		srv.Close()
 		ln.Close()
+		release()
 		l.done <- err
 	}()
 	return l, nil
@@ -114,29 +127,27 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		return s, e
 	}
 	if cloudMode(v.m) {
-		ports := edgePorts
-		if v.m == "cf-grpc" {
-			ports = ports[:1]
+		if _, err := liveEdges(context.Background(), domainName); err != nil {
+			return sample{}, err
 		}
-		if prior != nil {
-			ports = []int{prior.Edge}
+		key, err := base64.RawURLEncoding.DecodeString(p.Token)
+		if err != nil {
+			return sample{}, err
 		}
-		var causes []error
-		for _, port := range ports {
-			e := p.call(selection{Mode: v.m, SNI: domainName, Edge: port})
-			if e == nil {
-				key, _ := base64.RawURLEncoding.DecodeString(p.Token)
-				r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, p.ticks(20))
-				if err == nil && r.score() > 0 {
-					r.Name = domainName
-					r.Edge = port
-					return r, nil
-				}
-				e = err
+		return bestCloud(v.m, prior, func(port int) (sample, error) {
+			if tty {
+				fmt.Printf("\r  %s / testing origin %d   ", label(v.m), port)
+			} else {
+				fmt.Printf("[%d] ", port)
 			}
-			causes = append(causes, fmt.Errorf("%d: %v", port, e))
-		}
-		return sample{}, errors.Join(causes...)
+			if err := p.call(selection{Mode: v.m, SNI: domainName, Edge: port}); err != nil {
+				return sample{}, err
+			}
+			defer p.call(selection{Mode: "pause"})
+			r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, p.ticks(20))
+			r.Name = domainName
+			return r, err
+		})
 	}
 	if v.m != "reality" {
 		return p.testDirection(v.m, "", root, v.rev)
@@ -215,56 +226,123 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	orderRows(final)
 	return final, notes
 }
+func bestCloud(mode string, prior *sample, try func(int) (sample, error)) (sample, error) {
+	var best sample
+	var faults []error
+	for _, port := range edgePorts {
+		if !allowedEdge(mode, strconv.Itoa(port)) || prior != nil && port != prior.Edge {
+			continue
+		}
+		r, err := try(port)
+		if err == nil && r.score() > 0 {
+			r.Edge = port
+			r.Mode = mode
+			if r.score() > best.score() {
+				best = r
+			}
+		} else {
+			if err == nil {
+				err = errors.New("no throughput")
+			}
+			faults = append(faults, fmt.Errorf("%d: %w", port, err))
+		}
+	}
+	if best.Edge == 0 {
+		if len(faults) == 0 {
+			return sample{}, errors.New("no compatible HTTPS port")
+		}
+		return sample{}, errors.Join(faults...)
+	}
+	return best, nil
+}
+func cloudLabel(s sample) string {
+	if s.Edge > 0 && cloudMode(s.Mode) {
+		return fmt.Sprintf("%s:%d", label(s.Mode), s.Edge)
+	}
+	return label(s.Mode)
+}
+func section45(s sample) int {
+	if cloudMode(s.Mode) {
+		return 2
+	}
+	if s.Reverse {
+		return 1
+	}
+	return 0
+}
+func grouped45(rows []sample) []sample {
+	a := append([]sample(nil), rows...)
+	sort.SliceStable(a, func(i, j int) bool { return section45(a[i]) < section45(a[j]) })
+	return a
+}
+func id45(rows []sample, s sample) int {
+	for i, x := range rows {
+		if x.Mode == s.Mode && x.Reverse == s.Reverse && x.Edge == s.Edge {
+			return i + 1
+		}
+	}
+	return 0
+}
+func routeLabel45(r sample) string {
+	name := cloudLabel(r)
+	switch r.Mode {
+	case "ws", "wss", "http", "h2c", "udp":
+		name = strings.ToUpper(name)
+	}
+	return name
+}
 func row45(i int, r sample) string {
-	return fmt.Sprintf(" %2d  %-7s  %-12s %6.1f %6.1f %8.1f %8.1f %7.1f ", i+1, direction(r.Reverse), clipPanel(label(r.Mode), 12), r.RTT, r.Jitter, r.Down, r.Up, r.score())
+	name := routeLabel45(r)
+	return fmt.Sprintf("%2d  %-16s %7.1f %7.1f %9.1f %9.1f %8.1f", i+1, name, r.RTT, r.Jitter, r.Down, r.Up, r.score())
 }
-
-const batchSize = 6
-
-func pageCount(n int) int { return max(1, (n-3+batchSize-1)/batchSize) }
-func render45(rows, group []sample, light ...bool) {
-	routePage(rows, group, 0, len(light) > 0 && light[0])
-}
-func routePage(rows, group []sample, page int, light bool) {
-	header("Route ranking")
+func draw45(rows, rank, group []sample, light bool) {
+	header("Choose a route")
 	if light {
 		fmt.Println(gold("  LIGHT / ~2 Mbps cap"))
 	}
-	width := len(row45(0, sample{Mode: "tcp"}))
-	fmt.Printf("  %s   %d passed   %s\n", aqua("TOP 3"), len(rows), muted("RTT & jitter in ms   /   rates in Mbps"))
-	fmt.Println(muted(fmt.Sprintf("    ID  %-7s  %-12s %6s %6s %8s %8s %7s", "PATH", "PROTOCOL", "RTT", "JITTER", "DOWN", "UP", "SCORE")))
-	fmt.Println("  " + aqua("┌"+strings.Repeat("─", width)+"┐"))
-	for i, x := range rows[:min(3, len(rows))] {
-		v := row45(i, x)
-		if i == 0 {
-			v = lime(v)
+	colors := []string{"1;96", "1;95", "1;93"}
+	titles := []string{"DIRECT", "REVERSE", "CLOUDFLARE"}
+	top := map[int]int{}
+	var picks []string
+	for j, x := range rank[:min(3, len(rank))] {
+		id := id45(rows, x)
+		top[id] = j + 1
+		picks = append(picks, fmt.Sprintf("%02d %s", id, routeLabel45(x)))
+	}
+	prev := -1
+	for i, r := range rows {
+		k := section45(r)
+		if k != prev {
+			fmt.Println("  " + paint(colors[k], fmt.Sprintf("%-20s", titles[k])) + muted("  RTT ms  JIT ms   DL Mbps   UL Mbps    SCORE"))
+			prev = k
 		}
-		fmt.Println("  " + aqua("│") + v + aqua("│"))
+		v := row45(i, r)
+		flag := ""
+		if j := top[i+1]; j != 0 {
+			flag = gold(fmt.Sprintf("  #%d", j))
+		}
+		if top[i+1] == 1 {
+			v = lime(v)
+		} else {
+			v = paint(colors[k], v[:2]) + v[2:]
+		}
+		fmt.Println("  " + v + flag)
 	}
-	fmt.Println("  " + aqua("└"+strings.Repeat("─", width)+"┘"))
-	start := 3 + page*batchSize
-	for i := start; i < min(start+batchSize, len(rows)); i++ {
-		fmt.Println("   " + row45(i, rows[i]))
-	}
-	if pageCount(len(rows)) > 1 {
-		fmt.Printf("  %s   %d / %d      %s    %s\n", muted("More routes"), page+1, pageCount(len(rows)), panelKey("p", "Previous"), panelKey("n", "Next"))
-	}
-	barPanel()
-	if len(rows) > 0 {
-		fmt.Println("  " + lime("[1] Recommended") + "   " + pretty(rows[0]) + "   " + muted(clipPanel(cleanPanel(rows[0].Name), 26)))
+	line()
+	if len(picks) > 0 {
+		fmt.Println("  " + lime("BEST  "+picks[0]) + gold(func() string {
+			if len(picks) < 2 {
+				return ""
+			}
+			return "    #2  " + strings.Join(picks[1:], "    #3  ")
+		}()))
 	}
 	if len(group) >= 2 {
-		var ids []string
-		for _, g := range group {
-			for i, x := range rows {
-				if g.Mode == x.Mode && g.Reverse == x.Reverse && g.Edge == x.Edge {
-					ids = append(ids, fmt.Sprintf("%d", i+1))
-					break
-				}
-			}
+		ids := []string{}
+		for _, x := range group {
+			ids = append(ids, fmt.Sprintf("%02d", id45(rows, x)))
 		}
-		fmt.Printf("  %s      %s\n", gold(fmt.Sprintf("[%02d] Balancer", len(rows)+1)), strings.Join(ids, "  →  "))
-		fmt.Println("  " + aqua(fmt.Sprintf("[%d] Custom order", len(rows)+2)) + "  Choose 2 or 3 routes by priority")
+		fmt.Println("  " + gold(fmt.Sprintf("[%d] Balancer  ", len(rows)+1)) + strings.Join(ids, " → ") + "      " + aqua(fmt.Sprintf("[%d] Custom order", len(rows)+2)))
 	}
 }
 func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
@@ -275,8 +353,15 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	defer unlock()
 	p.light = p.Split && lightRequested()
 	todo := plan(p.cloud(), "auto")
+	if p.cloud() && p.Base != 443 {
+		todo = []probe{{"cf-ws", false}}
+	}
 	if !p.cloud() && domainName != "" {
-		todo = append(todo, probe{"cf-ws", false}, probe{"cf-grpc", false})
+		i := 0
+		for i < len(todo) && !todo[i].rev {
+			i++
+		}
+		todo = append(todo[:i:i], append([]probe{{"cf-ws", false}, {"cf-grpc", false}}, todo[i:]...)...)
 	}
 	root, e := os.MkdirTemp("", "rv45-")
 	if e != nil {
@@ -295,11 +380,14 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	} else if p.ticks(20) == 60 {
 		fmt.Println("  Sustained / up to 1 GiB per direction per probe / shared bandwidth")
 	} else {
-		fmt.Println("  Full speed / up to 11 GiB + overhead / tests share server capacity")
+		fmt.Println("  Full speed / multiple port trials / tests share bandwidth and may consume many GiB")
 	}
 	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light)
 	p.call(selection{Mode: "pause"})
 	if len(rows) == 0 {
+		if len(notes) == 0 {
+			fmt.Println("  All tested routes responded.")
+		}
 		for _, n := range notes {
 			fmt.Println(strconv.QuoteToASCII(n))
 		}
@@ -312,23 +400,19 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	return m.chooseRank(rows, group, notes, p.light)
 }
 func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool) (sample, bool, error) {
-	page := 0
+	rank := rows
+	rows = grouped45(rank)
 	for {
-		routePage(rows, group, page, light)
-		raw, e := m.read("  Route ID  /  D details  /  0 back   > ")
+		draw45(rows, rank, group, light)
+		raw, e := m.read("  Route ID   /   [D] Details   /   [0] Back    > ")
 		if e != nil || raw == "0" {
 			return sample{}, false, e
 		}
-		switch strings.ToLower(raw) {
-		case "n":
-			page = (page + 1) % pageCount(len(rows))
-			continue
-		case "p":
-			page = (page + pageCount(len(rows)) - 1) % pageCount(len(rows))
-			continue
-		}
 		if strings.EqualFold(raw, "d") {
 			header("Diagnostics")
+			if len(notes) == 0 {
+				fmt.Println("  All tested routes responded.")
+			}
 			for _, n := range notes {
 				fmt.Println("  " + strconv.QuoteToASCII(n))
 			}

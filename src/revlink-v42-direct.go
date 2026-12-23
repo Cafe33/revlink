@@ -32,7 +32,7 @@ func servePrepared(ctx context.Context, args []string, ready chan<- struct{}) er
 	fs := flag.NewFlagSet("direct-server", flag.ContinueOnError)
 	host := fs.String("target-host", "127.0.0.1", "local service IP")
 	probeOnly := fs.Bool("probe-only", false, "only accept benchmarks")
-	address := fs.String("link", ":24449", "five-digit TLS listener on Kharej")
+	address := fs.String("link", ":24449", "five-digit TLS listener on Kharej (ICMP uses host only)")
 	rawPorts := fs.String("ports", "", "allowed loopback TCP destinations")
 	dir := fs.String("dir", "revlink-keys", "key directory")
 	max := fs.Int("max", 512, "maximum simultaneous streams")
@@ -43,7 +43,12 @@ func servePrepared(ctx context.Context, args []string, ready chan<- struct{}) er
 	}
 	_, rawPort, err := net.SplitHostPort(*address)
 	port, portErr := strconv.Atoi(rawPort)
-	if err != nil || portErr != nil || (!validLinkPort(port) && !cloudMode(*transport)) {
+	if isICMP(*transport) {
+		// Raw ICMP has no transport port; the address selects the IPv4 bind host.
+		if err != nil {
+			return errors.New("ICMP link address must be IPv4 host:port")
+		}
+	} else if err != nil || portErr != nil || (!validLinkPort(port) && !cloudMode(*transport)) {
 		return errors.New("direct link port must be 10000..65535")
 	}
 	ports, err := parsePorts(*rawPorts)
@@ -54,7 +59,7 @@ func servePrepared(ctx context.Context, args []string, ready chan<- struct{}) er
 	if err != nil {
 		return err
 	}
-	if allowed[uint16(port)] && !cloudMode(*transport) {
+	if !isICMP(*transport) && allowed[uint16(port)] && !cloudMode(*transport) {
 		return errors.New("link port conflicts with a customer port")
 	}
 	if *max < 1 || *max > 1024 {

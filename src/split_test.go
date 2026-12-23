@@ -41,6 +41,12 @@ func TestSplit(t *testing.T) {
 		if !strings.HasSuffix(a, ":"+strconv.Itoa(port)) {
 			t.Fatal(a)
 		}
+		if v.m == "icmp" {
+			if port != 0 || p.addr("icmp") != "192.0.2.2:0" || p.reverseAddr("icmp") != "0.0.0.0:0" {
+				t.Fatal("icmp port layout", a)
+			}
+			continue
+		}
 		count := 1
 		if v.m == "udp-hop" {
 			count = 3

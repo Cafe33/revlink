@@ -41,7 +41,7 @@ func trial(ctx context.Context, args []string) error {
 			if e != nil {
 				return e
 			}
-			fmt.Printf("Allow on Iran from Kharej: TCP %d UDP %d-%d\n", base+1, base+1, base+3)
+			fmt.Printf("Allow on Iran from Kharej: TCP %d UDP %d-%d ICMP echo\n", base+1, base+1, base+3)
 		}
 		if e = initKeys([]string{"--dir", keys}); e != nil {
 			return e
@@ -63,7 +63,7 @@ func trial(ctx context.Context, args []string) error {
 			return e
 		}
 		name := ""
-		probes := []probe{{"tcp", false}, {"udp", false}, {"udp-hop", false}, {"tcp", true}, {"udp", true}, {"udp-hop", true}}
+		probes := []probe{{"tcp", false}, {"udp", false}, {"udp-hop", false}, {"icmp", false}, {"tcp", true}, {"udp", true}, {"udp-hop", true}, {"icmp", true}}
 		if p.cloud() {
 			raw, e = m.read("Cloudflare hostname: ")
 			if e != nil {

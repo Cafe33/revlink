@@ -14,18 +14,26 @@ import (
 	"net"
 	"sort"
 	"time"
+
+	utls "github.com/refraction-networking/utls"
 )
 
 func linkProof(c net.Conn, mode string, key []byte) []byte {
 	if mode != "bound" {
 		return key
 	}
-	t, ok := c.(*tls.Conn)
-	if !ok {
+	var binding []byte
+	var e error
+	switch t := c.(type) {
+	case interface{ ConnectionState() tls.ConnectionState }:
+		st := t.ConnectionState()
+		binding, e = st.ExportKeyingMaterial("EXPORTER-RevLink42", nil, 32)
+	case interface{ ConnectionState() utls.ConnectionState }:
+		st := t.ConnectionState()
+		binding, e = st.ExportKeyingMaterial("EXPORTER-RevLink42", nil, 32)
+	default:
 		return nil
 	}
-	state := t.ConnectionState()
-	binding, e := state.ExportKeyingMaterial("EXPORTER-RevLink42", nil, 32)
 	if e != nil {
 		return nil
 	}
@@ -91,6 +99,10 @@ func label(m string) string {
 		return "IPIP + TLS"
 	case "gre":
 		return "GRE + TLS"
+	case "udp-hop":
+		return "UDP Hop KCP"
+	case "icmp":
+		return "ICMP + TLS"
 	}
 	return m
 }

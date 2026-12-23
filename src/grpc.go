@@ -20,10 +20,30 @@ func (g rpcWriter) Write(b []byte) (int, error) {
 		return 0, nil
 	}
 	if len(b) > rpcLimit {
-		return 0, errors.New("oversize RPC chunk")
+		total := 0
+		for len(b) > 0 {
+			n, e := g.Write(b[:min(len(b), rpcLimit)])
+			total += n
+			if e != nil {
+				return total, e
+			}
+			b = b[n:]
+		}
+		return total, nil
+	}
+	if len(b) <= 4096 {
+		frame := smallRPC.Get().(*[4106]byte)
+		defer smallRPC.Put(frame)
+		return g.frame(b, frame[:])
 	}
 	frame := rpcFrames.Get().(*[rpcLimit + 10]byte)
 	defer rpcFrames.Put(frame)
+	return g.frame(b, frame[:])
+}
+
+var smallRPC = sync.Pool{New: func() any { return new([4106]byte) }}
+
+func (g rpcWriter) frame(b, frame []byte) (int, error) {
 	frame[0] = 0
 	frame[5] = 10
 	n := binary.PutUvarint(frame[6:], uint64(len(b)))

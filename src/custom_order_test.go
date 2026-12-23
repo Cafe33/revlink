@@ -13,7 +13,7 @@ func TestCustomOrder(t *testing.T) {
 			t.Fatal(x)
 		}
 	}
-	m := menuReader{input: bufio.NewScanner(strings.NewReader("9\n3,1\n2\n۲،۳،۱\n1\n"))}
+	m := menuReader{input: bufio.NewScanner(strings.NewReader("9\n3,1\n2\n۵،۲،۱\n1\n"))}
 	s, ok, e := m.chooseRank(r, groupOptions(r), nil, false)
 	if e != nil || !ok || len(s.Picks) != 3 || s.Picks[0].Mode != "ws" || !s.Picks[0].Reverse || s.Picks[1].Mode != "grpc" || s.Picks[2].Mode != "tcp" {
 		t.Fatal(s, e)

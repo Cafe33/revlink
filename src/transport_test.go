@@ -21,6 +21,11 @@ func TestLinks(t *testing.T) {
 	for _, direct := range []bool{false, true} {
 		for _, mode := range append(append([]string{}, modes...), "bound") {
 			t.Run(fmt.Sprintf("direct=%v/%s", direct, mode), func(t *testing.T) {
+				if mode == "icmp" {
+					if err := icmpLoopbackReady(); err != nil {
+						t.Skipf("raw ICMP loopback unavailable: %v", err)
+					}
+				}
 				ctx, cancel := context.WithCancel(context.Background())
 				defer cancel()
 				dir := t.TempDir() + "/keys"

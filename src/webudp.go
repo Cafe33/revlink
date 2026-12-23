@@ -17,7 +17,7 @@ import (
 	"time"
 )
 
-var modes = []string{"tcp", "game", "ws", "wss", "http", "https", "h2c", "grpc", "reality", "udp", "udp-hop"}
+var modes = []string{"tcp", "game", "ws", "wss", "http", "https", "h2c", "grpc", "reality", "udp", "udp-hop", "icmp"}
 
 func validMode(m string) bool {
 	if cloudMode(m) || m == "bound" || nativeLink(m) {
@@ -30,7 +30,8 @@ func validMode(m string) bool {
 	}
 	return false
 }
-func isKCP(m string) bool { return m == "game" || m == "udp" || m == "udp-hop" }
+func isKCP(m string) bool  { return m == "game" || m == "udp" || m == "udp-hop" }
+func isICMP(m string) bool { return m == "icmp" }
 func isWeb(m string) bool {
 	return cloudMode(m) || m == "ws" || m == "wss" || m == "http" || m == "h2c" || m == "https" || m == "grpc"
 }
@@ -283,6 +284,8 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 		wr.Close()
 		return nil, e
 	}
+	req.Header.Set("User-Agent", chromeUA)
+	req.Header.Set("Accept", "*/*")
 	if d.mode == "grpc" || d.mode == "cf-grpc" {
 		req.Method = "POST"
 		req.URL.Path = rpcPath
@@ -291,6 +294,7 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 		}
 		req.Header.Set("Content-Type", "application/grpc+proto")
 		req.Header.Set("Te", "trailers")
+		req.Header.Set("User-Agent", "grpc-go/1.64.0")
 	}
 	// Allow request data to flow even when an intermediary buffers response
 	// headers until it sees a non-empty request body.
@@ -303,9 +307,21 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 	stop := context.AfterFunc(deadline, cancel)
 	cleanup := func() { cancel(); rd.Close(); wr.Close(); b.Close(); a.Close() }
 	go func() { err := webCopy(dst, b); wr.CloseWithError(err); time.AfterFunc(5*time.Second, cancel) }()
-	inner := tls.Client(a, d.tcp.Config.Clone())
+	var inner net.Conn
+	var handshakeFn func(context.Context) error
 	handshake := make(chan error, 1)
-	go func() { handshake <- inner.HandshakeContext(deadline) }()
+	if cloudMode(d.mode) {
+		c := tls.Client(a, d.tcp.Config.Clone())
+		inner, handshakeFn = c, c.HandshakeContext
+	} else {
+		u, e := chromeUClient(a, d.tcp.Config, chromeALPN(d.mode))
+		if e != nil {
+			cleanup()
+			return nil, fmt.Errorf("%s inner TLS: %w", d.mode, e)
+		}
+		inner, handshakeFn = u, u.HandshakeContext
+	}
+	go func() { handshake <- handshakeFn(deadline) }()
 	tr := d.h2[d.next.Add(1)%uint64(len(d.h2))]
 	resp, e := tr.RoundTrip(req)
 	if e != nil {
@@ -318,6 +334,9 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 	if resp.StatusCode != 200 || rpc && resp.Header.Get("Content-Type") != "application/grpc+proto" {
 		cleanup()
 		resp.Body.Close()
+		if cloudMode(d.mode) {
+			return nil, edgeResponse(resp, req.URL.Path, "gRPC")
+		}
 		return nil, fmt.Errorf("HTTP/2 status %d%s", resp.StatusCode, rayID(resp))
 	}
 	var src io.Reader = resp.Body
@@ -342,9 +361,17 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 	if d.mode == "cf-grpc" {
 		limit = 12 * time.Second
 	}
+	if attempt, ok := ctx.Value(attemptKey{}).(*edgeAttempt); ok {
+		limit = min(limit, time.Until(attempt.end), 6*time.Second)
+	}
 	deadline, stop := context.WithTimeout(ctx, limit)
 	defer stop()
 	switch d.mode {
+	case "icmp":
+		if d.icmp == nil {
+			return nil, errors.New("ICMP dialer unavailable")
+		}
+		raw, e = d.icmp.dial()
 	case "game", "udp", "udp-hop":
 		if d.mode == "udp-hop" {
 			addr, e = hopAddr(addr, int((d.next.Add(1)-1)%3))
@@ -383,14 +410,20 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 		scheme, path := d.mode, "/link"
 		if cloudMode(d.mode) {
 			scheme = "wss"
+		} else if d.mode == "wss" {
+			dial.NetDialTLSContext = d.chromeDialTLS
 		}
 		if d.pairing {
 			path = "/pair"
 		}
-		ws, r, err := dial.DialContext(deadline, scheme+"://"+addr+path, nil)
+		ws, r, err := dial.DialContext(deadline, scheme+"://"+addr+path, http.Header{"User-Agent": []string{chromeUA}})
 		if err != nil {
 			if r != nil {
-				err = upgradeError(r, path, err)
+				if cloudMode(d.mode) {
+					err = edgeResponse(r, path, "WebSocket")
+				} else {
+					err = upgradeError(r, path, err)
+				}
 				r.Body.Close()
 			}
 			return nil, err
@@ -400,10 +433,10 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 	if e != nil {
 		return nil, e
 	}
-	c := tls.Client(raw, d.tcp.Config.Clone())
-	if err := c.HandshakeContext(deadline); err != nil {
+	c, e := d.clientHandshake(deadline, raw)
+	if e != nil {
 		raw.Close()
-		return nil, err
+		return nil, e
 	}
 	c.SetDeadline(time.Time{})
 	return c, nil
@@ -412,23 +445,47 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 var wsPool sync.Pool
 
 func h2Settings() *http.HTTP2Config {
-	return &http.HTTP2Config{MaxReceiveBufferPerStream: 16 << 20, MaxReceiveBufferPerConnection: 64 << 20, MaxReadFrameSize: 128 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
+	stream, conn := 16<<20, 64<<20
+	if constrained.Load() {
+		stream, conn = 4<<20, 16<<20
+	}
+	return &http.HTTP2Config{MaxReceiveBufferPerStream: stream, MaxReceiveBufferPerConnection: conn, MaxReadFrameSize: 128 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
 }
 func (d *linkDialer) prepareWeb(ctx context.Context) {
 	if d.mode != "https" && d.mode != "h2c" && d.mode != "grpc" && d.mode != "cf-grpc" {
 		return
 	}
-	for range 2 {
+	lanes := 2
+	if d.mode == "cf-grpc" && !constrained.Load() {
+		lanes = 4
+	}
+	for range lanes {
 		proto := new(http.Protocols)
 		if d.mode == "h2c" {
 			proto.SetUnencryptedHTTP2(true)
 		} else {
 			proto.SetHTTP2(true)
 		}
-		tr := &http.Transport{Protocols: proto, HTTP2: h2Settings(), DialContext: d.webDial, TLSClientConfig: d.outerTLS(), TLSHandshakeTimeout: 6 * time.Second, IdleConnTimeout: 60 * time.Second}
+		tr := &http.Transport{ReadBufferSize: 16384, WriteBufferSize: 16384, Protocols: proto, HTTP2: h2Settings(), DialContext: d.webDial, TLSClientConfig: d.outerTLS(), TLSHandshakeTimeout: 6 * time.Second, IdleConnTimeout: 60 * time.Second}
+		if !cloudMode(d.mode) && d.mode != "h2c" {
+			tr.DialTLSContext = d.chromeDialTLS
+		}
 		d.h2 = append(d.h2, tr)
 		context.AfterFunc(ctx, tr.CloseIdleConnections)
 	}
+}
+
+func (d *linkDialer) chromeDialTLS(ctx context.Context, network, addr string) (net.Conn, error) {
+	raw, e := d.webDial(ctx, network, addr)
+	if e != nil {
+		return nil, e
+	}
+	c, e := chromeHandshake(ctx, raw, d.tcp.Config, chromeALPN(d.mode))
+	if e != nil {
+		raw.Close()
+		return nil, e
+	}
+	return &chromeConn{Conn: c, state: tlsState(c.ConnectionState())}, nil
 }
 
 func rayID(r *http.Response) string {
@@ -458,20 +515,32 @@ func fec(mode string) (int, int) {
 	return 0, 0
 }
 func tuneSession(mode string, c *kcp.UDPSession) {
-	if mode != "game" {
+	switch mode {
+	case "game":
+		c.SetStreamMode(true)
+		c.SetWindowSize(64, 128)
+		c.SetNoDelay(1, 10, 2, 0)
+		c.SetACKNoDelay(true)
+		c.SetWriteDelay(false)
+		c.SetMtu(1200)
+	case "icmp":
+		c.SetStreamMode(true)
+		c.SetWindowSize(icmpStart, icmpMax)
+		c.SetNoDelay(1, 10, 2, 1)
+		c.SetACKNoDelay(true)
+		c.SetWriteDelay(false)
+		c.SetMtu(icmpMTU)
+	default:
 		tune(c)
-		return
 	}
-	c.SetStreamMode(true)
-	c.SetWindowSize(64, 128)
-	c.SetNoDelay(1, 10, 2, 0)
-	c.SetACKNoDelay(true)
-	c.SetWriteDelay(false)
-	c.SetMtu(1200)
 }
 func gameConn(mode string, c *kcp.UDPSession) net.Conn {
-	if mode == "game" {
+	switch mode {
+	case "game":
 		return c
+	case "icmp":
+		return &icmpPacer{UDPSession: c}
+	default:
+		return &pacedKCP{UDPSession: c}
 	}
-	return &pacedKCP{UDPSession: c}
 }

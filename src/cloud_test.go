@@ -2,12 +2,14 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -23,7 +25,7 @@ func TestEdgeGuard(t *testing.T) {
 	if edgeAddr("127.0.0.1:443") || edgeAddr("10.0.0.1:443") || !edgeAddr("104.16.0.1:443") {
 		t.Fatal("range")
 	}
-	if len(plan(true, "demo.example.org")) != 2 || len(plan(false, "")) != 26 || len(plan(false, "demo.example.org")) != 28 {
+	if len(plan(true, "demo.example.org")) != 2 || len(plan(false, "")) != 28 || len(plan(false, "demo.example.org")) != 30 {
 		t.Fatal("wrong test count")
 	}
 }
@@ -36,6 +38,25 @@ func TestProxiedRoutes(t *testing.T) {
 				t.Fatal(e)
 			}
 			p := pair{"example.com", "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), 443, time.Now().Unix() + 80, "", false, false, false, 0, "", ""}
+			if mode == "cf-ws" {
+				p.Base = 8443
+			}
+			for _, port := range edgePorts {
+				tmp := p
+				tmp.Base = port
+				tmp.IP = ""
+				got, e := decodePair(tmp.encode())
+				if e != nil || got.Base != port || !got.reserved(port) || allowedEdge("cf-grpc", strconv.Itoa(port)) != (port == 443) {
+					t.Fatal(port, e)
+				}
+			}
+			for _, port := range cfPlain {
+				tmp := p
+				tmp.Base = port
+				if _, e := decodePair(tmp.encode()); e == nil {
+					t.Fatal("plain origin accepted")
+				}
+			}
 			if _, e := decodePair(p.encode()); e != nil {
 				t.Fatal(e)
 			}
@@ -45,6 +66,7 @@ func TestProxiedRoutes(t *testing.T) {
 				t.Fatal("empty hostname code", e)
 			}
 			hub := newHub("")
+			hub.control.port = p.Base
 			srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if mode == "cf-grpc" {
 					// Model an intermediary that waits for the start of the first frame.
@@ -66,19 +88,21 @@ func TestProxiedRoutes(t *testing.T) {
 			defer cancel()
 			done := make(chan error, 1)
 			go func() { done <- servePair(ctx, origin, root, "127.0.0.1") }()
+			var shared *linkDialer
 			dial := func(pairing bool) net.Conn {
 				base := clientTLS(p.Pin, p.IP)
 				base.Config.RootCAs = x509.NewCertPool()
 				base.Config.RootCAs.AddCert(srv.Certificate())
 				dst := p.addr(mode)
-				if mode == "cf-ws" {
-					dst = net.JoinHostPort(p.IP, "8443")
-				}
+
 				d, e := newLinkDialer(ctx, mode, dst, base, nil)
 				if e != nil {
 					t.Fatal(e)
 				}
 				d.pairing = pairing
+				if !pairing {
+					shared = d
+				}
 				d.edgeConnect = func(ctx context.Context, n, a string) (net.Conn, error) {
 					return base.NetDialer.DialContext(ctx, "tcp", srv.Listener.Addr().String())
 				}
@@ -103,6 +127,41 @@ func TestProxiedRoutes(t *testing.T) {
 					t.Fatal(e, res.Error)
 				}
 			}
+			// Inject a transient gateway before the real local service, with no external traffic.
+			bad := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { http.Error(w, "gateway", 503) }))
+			bad.EnableHTTP2 = true
+			bad.StartTLS()
+			defer bad.Close()
+			attempts := 0
+			cx, e := tryEdges(ctx, []string{"104.16.0.1", "104.16.0.2"}, 0, func(testCtx context.Context, ip string) (net.Conn, error) {
+				attempts++
+				if attempts > 1 {
+					return dial(true), nil
+				}
+				base := clientTLS(p.Pin, p.IP)
+				base.Config.RootCAs = x509.NewCertPool()
+				base.Config.RootCAs.AddCert(bad.Certificate())
+				test, err := newLinkDialer(testCtx, mode, p.addr(mode), base, nil)
+				if err != nil {
+					return nil, err
+				}
+				test.pairing = true
+				test.edgeConnect = func(ctx context.Context, n, a string) (net.Conn, error) {
+					return base.NetDialer.DialContext(ctx, "tcp", bad.Listener.Addr().String())
+				}
+				return test.dialExtra(testCtx, p.addr(mode))
+			})
+			if e != nil || attempts != 2 {
+				t.Fatal("gateway recovery", attempts, e)
+			}
+			if err := json.NewEncoder(cx).Encode(request{p.Token, selection{Mode: "pause"}}); err != nil {
+				t.Fatal(err)
+			}
+			var answer response
+			if err := json.NewDecoder(cx).Decode(&answer); err != nil || answer.Error != "" {
+				t.Fatal(err, answer.Error)
+			}
+			cx.Close()
 			call(selection{Mode: mode})
 			c := dial(false)
 			k, _ := base64.RawURLEncoding.DecodeString(p.Token)
@@ -112,6 +171,7 @@ func TestProxiedRoutes(t *testing.T) {
 			if e != nil || r.score() <= 0 {
 				t.Fatal(e, r)
 			}
+			t.Logf("loopback %s %.1f down %.1f up Mbps", mode, r.Down, r.Up)
 			call(selection{Mode: "pause"})
 			ln, e := net.Listen("tcp4", "127.0.0.1:0")
 			if e != nil {
@@ -119,10 +179,15 @@ func TestProxiedRoutes(t *testing.T) {
 			}
 			defer ln.Close()
 			go func() {
-				c, e := ln.Accept()
-				if e == nil {
-					defer c.Close()
-					io.Copy(c, c)
+				for {
+					c, e := ln.Accept()
+					if e != nil {
+						return
+					}
+					go func(c net.Conn) {
+						defer c.Close()
+						io.Copy(c, c)
+					}(c)
 				}
 			}()
 			_, port, _ := net.SplitHostPort(ln.Addr().String())
@@ -144,6 +209,46 @@ func TestProxiedRoutes(t *testing.T) {
 				t.Fatal(e)
 			}
 			c.Close()
+			// Concurrent small objects over a single shared client, including H2 reuse.
+			target := net.JoinHostPort(p.IP, shared.edgePort)
+			for wave := 0; wave < 2; wave++ {
+				results := make(chan error, 16)
+				start := time.Now()
+				for i := range 16 {
+					go func() {
+						results <- func() error {
+							conn, e := shared.DialContext(ctx, "tcp", target)
+							if e != nil {
+								return e
+							}
+							defer conn.Close()
+							conn.SetDeadline(time.Now().Add(5 * time.Second))
+							status, e := openDirectTarget(conn, num, session)
+							if e != nil || status != targetOK {
+								return fmt.Errorf("status %d %v", status, e)
+							}
+							want := bytes.Repeat([]byte{byte(i + 1)}, 65536)
+							if _, e = conn.Write(want); e != nil {
+								return e
+							}
+							got := make([]byte, len(want))
+							if _, e = io.ReadFull(conn, got); e != nil {
+								return e
+							}
+							if !bytes.Equal(want, got) {
+								return errors.New("payload mismatch")
+							}
+							return nil
+						}()
+					}()
+				}
+				for range 16 {
+					if e := <-results; e != nil {
+						t.Error(e)
+					}
+				}
+				t.Logf("%s wave %d 16 x 64KiB full echo in %v", mode, wave, time.Since(start))
+			}
 			cancel()
 			select {
 			case <-done:

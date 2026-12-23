@@ -14,7 +14,7 @@ import (
 )
 
 func transportFlag(f *flag.FlagSet) *string {
-	return f.String("transport", "tcp", "tcp ws wss http https h2c reality bound gre ipip grpc udp udp-hop")
+	return f.String("transport", "tcp", "tcp ws wss http https h2c reality bound gre ipip grpc udp udp-hop icmp")
 }
 
 type linkListener struct {
@@ -68,7 +68,7 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 		return nil, errors.New("invalid transport")
 	}
 	cfg = cfg.Clone()
-	cfg.DynamicRecordSizingDisabled = true
+	cfg.DynamicRecordSizingDisabled = !cloudMode(mode)
 	if cloudMode(mode) {
 		h, ok := parent.Value(cfKey{}).(*edgeHub)
 		if !ok {
@@ -88,6 +88,15 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 			l.Close()
 			return nil, e
 		}
+		return l, nil
+	}
+	if isICMP(mode) {
+		err = l.startICMP(addr, cfg, token)
+		if err != nil {
+			l.Close()
+			return nil, err
+		}
+		log.Printf("Link listener %s transport=%s", addr, mode)
 		return l, nil
 	}
 	if isKCP(mode) || isWeb(mode) {
@@ -126,12 +135,16 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 }
 
 type linkDialer struct {
+	pick        edgeChoice
+	preferred   []string
+	edgeStart   atomic.Uint32
 	edgeConnect func(context.Context, string, string) (net.Conn, error)
 	edgeHost    string
 	edgePort    string
 	pairing     bool
 
 	real *realParams
+	icmp *icmpClient
 	next atomic.Uint64
 	h2   []http.RoundTripper
 	mode string
@@ -144,8 +157,16 @@ func newLinkDialer(ctx context.Context, mode, peer string, t tls.Dialer, token [
 	}
 	t.NetDialer.Control = tuneTCP
 	t.Config = t.Config.Clone()
-	t.Config.DynamicRecordSizingDisabled = true
+	t.Config.DynamicRecordSizingDisabled = !cloudMode(mode)
 	d := &linkDialer{mode: mode, tcp: t}
+	if isICMP(mode) {
+		c, e := newICMPClient(peer, token)
+		if e != nil {
+			return nil, e
+		}
+		d.icmp = c
+		attachICMPContext(ctx, c)
+	}
 	if mode == "reality" {
 		p, e := makeReal(t.Config.ServerName, token)
 		if e != nil {
@@ -164,6 +185,11 @@ func newLinkDialer(ctx context.Context, mode, peer string, t tls.Dialer, token [
 			return nil, e
 		}
 	}
+	if cloudMode(mode) {
+		if err := d.edgeSettings(ctx); err != nil {
+			return nil, err
+		}
+	}
 	d.prepareWeb(ctx)
 	return d, nil
 }
@@ -171,8 +197,11 @@ func (d *linkDialer) DialContext(ctx context.Context, network, addr string) (net
 	if d.mode == "reality" {
 		return d.dialReal(ctx, network, addr)
 	}
-	if isKCP(d.mode) || isWeb(d.mode) {
+	if cloudMode(d.mode) && d.edgeConnect == nil {
+		return d.edgeDial(ctx, addr)
+	}
+	if isKCP(d.mode) || isWeb(d.mode) || isICMP(d.mode) {
 		return d.dialExtra(ctx, addr)
 	}
-	return d.tcp.DialContext(ctx, network, addr)
+	return chromeDial(ctx, d.tcp.Config, d.tcp.NetDialer, network, addr, chromeALPN(d.mode))
 }

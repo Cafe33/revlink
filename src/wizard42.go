@@ -54,11 +54,12 @@ func freshBase() (int, error) {
 func showCode(p pair) {
 	if p.Split {
 		fmt.Printf("Kharej %s | Iran %s | Pair TCP %d | peer-only host firewall on Kharej (see journal)\n  Protocol     Direct   Reverse\n%s\n", p.IP, p.Iran, p.Base, p.portSummary())
-		fmt.Println("Check provider ACLs and Iran inbound ports. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
+		fmt.Println("Check provider ACLs and Iran inbound ports. ICMP + TLS needs root or CAP_NET_RAW and peer ICMP echo. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
 		fmt.Println(p.encode())
 		return
 	}
 	if p.cloud() {
+		fmt.Println("  Origin HTTPS port", p.Base)
 		fmt.Println(p.encode())
 		return
 	} else {
@@ -86,7 +87,7 @@ func (m *menuReader) createUnified() error {
 	}
 }
 func createFor(cf bool, iran string) error { return createNamed(cf, iran, "") }
-func createNamed(cf bool, iran, name string) error {
+func createNamed(cf bool, iran, name string, origin ...int) error {
 	host, e := localRoute()
 	if e != nil {
 		return e
@@ -101,6 +102,12 @@ func createNamed(cf bool, iran, name string) error {
 	}
 	base := 443
 	if cf {
+		if len(origin) > 0 {
+			base = origin[0]
+		}
+		if !allowedEdge("cf-ws", strconv.Itoa(base)) {
+			return errors.New("unsupported HTTPS port")
+		}
 		host = "127.0.0.1"
 		ip = ""
 	} else {
@@ -118,7 +125,7 @@ func createNamed(cf bool, iran, name string) error {
 		return e
 	}
 	if cf {
-		item.Endpoint = "Cloudflare:443"
+		item.Endpoint = "Cloudflare:" + strconv.Itoa(base)
 	}
 	item.Kind = "Kharej"
 	item.Transport = "pending"
@@ -177,7 +184,11 @@ func displayState(r record) record {
 		if s.Edge > 0 {
 			r.Endpoint = net.JoinHostPort(s.SNI, strconv.Itoa(s.Edge))
 		} else if cloudMode(s.Mode) && s.SNI != "" {
-			r.Endpoint = s.SNI + ":443"
+			_, port, _ := net.SplitHostPort(r.Endpoint)
+			if port == "" {
+				port = "443"
+			}
+			r.Endpoint = net.JoinHostPort(s.SNI, port)
 		}
 		r.Endpoint = "paired " + r.Endpoint
 	}
@@ -212,7 +223,7 @@ func (m *menuReader) pending() error {
 func printRow(s sample) {
 	fmt.Printf("%-8s %-12s %8.2f ms %10.1f %10.1f %9.1f\n", direction(s.Reverse), label(s.Mode), s.RTT, s.Down, s.Up, s.score())
 }
-func pretty(s sample) string           { return direction(s.Reverse) + " / " + label(s.Mode) }
+func pretty(s sample) string           { return direction(s.Reverse) + " / " + cloudLabel(s) }
 func (m *menuReader) joinAgent() error { return m.joinWith(nil) }
 func (m *menuReader) joinWith(old *record) error {
 	input, e := m.read("Private RV45 / RV42 code: ")
@@ -225,7 +236,7 @@ func (m *menuReader) joinWith(old *record) error {
 	}
 	name := ""
 	for {
-		raw, err := m.read("  Cloudflare domain: ")
+		raw, err := m.read("  Cloudflare domain (Enter to skip for RV45): ")
 		if err != nil {
 			return err
 		}
@@ -257,7 +268,7 @@ func (m *menuReader) joinWith(old *record) error {
 	}
 	prompt := "Customer TCP ports (6009,6010,443): "
 	if p.cloud() {
-		prompt = "Customer TCP ports (6009,6010, port 443 reserved): "
+		prompt = fmt.Sprintf("Customer TCP ports (port %d reserved): ", p.Base)
 	}
 	for {
 		raw, e := m.read(prompt)
@@ -271,7 +282,7 @@ func (m *menuReader) joinWith(old *record) error {
 		}
 		ok := true
 		for _, port := range ports {
-			if p.reserved(port) {
+			if p.reserved(port) || cloudPortConflict(chosen, port) {
 				fmt.Println("Reserved for this link:", port)
 				ok = false
 				break
@@ -292,6 +303,17 @@ func (m *menuReader) joinWith(old *record) error {
 		}
 		return attach(p, selection{Mode: chosen.Mode, SNI: chosen.Name, Edge: chosen.Edge, Ports: ports, Reverse: chosen.Reverse}, chosen.Name)
 	}
+}
+func cloudPortConflict(s sample, port int) bool {
+	if s.Edge > 0 && s.Edge == port {
+		return true
+	}
+	for _, x := range s.Picks {
+		if x.Edge > 0 && x.Edge == port {
+			return true
+		}
+	}
+	return false
 }
 func attach(p pair, s selection, name string, created ...*string) error {
 	secret := make([]byte, 32)

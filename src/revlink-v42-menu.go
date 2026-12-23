@@ -106,7 +106,7 @@ func runMenu() error {
 }
 func classicMenu(m *menuReader) error {
 	for {
-		action, err := m.choice("RevLink v4.5.6 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
+		action, err := m.choice("RevLink v4.5.8 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -217,7 +217,7 @@ func installUnit(item record, args []string) error {
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.5.6 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+	body := "[Unit]\nDescription=RevLink v4.5.8 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
 		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if item.Role == "portal" && len(args) > 0 && args[0] == "agent" {
@@ -241,7 +241,7 @@ func installUnit(item record, args []string) error {
 		return err
 	}
 	if err = system("daemon-reload"); err == nil {
-		if item.Endpoint == "Cloudflare:443" {
+		if strings.HasPrefix(item.Endpoint, "Cloudflare:") {
 			err = system("--quiet", "enable", "--now", name)
 		} else {
 			err = system("enable", "--now", name)
@@ -257,7 +257,7 @@ func installUnit(item record, args []string) error {
 		fmt.Println("Inspect logs with: journalctl -u " + name + " -n 25 --no-pager")
 		return fmt.Errorf("service start failed; use menu option 5 to remove this managed entry: %w", err)
 	}
-	if item.Endpoint == "Cloudflare:443" {
+	if strings.HasPrefix(item.Endpoint, "Cloudflare:") {
 		return nil
 	}
 	fmt.Println("Started:", name)
@@ -265,8 +265,9 @@ func installUnit(item record, args []string) error {
 	return nil
 }
 
-func records() ([]record, error) {
-	dirs, err := os.ReadDir(stateRoot)
+func records() ([]record, error) { return recordsFrom(stateRoot) }
+func recordsFrom(root string) ([]record, error) {
+	dirs, err := os.ReadDir(root)
 	if err != nil {
 		return nil, err
 	}
@@ -275,7 +276,7 @@ func records() ([]record, error) {
 		if !entry.IsDir() || !unitID.MatchString(entry.Name()) {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(stateRoot, entry.Name(), "meta.json"))
+		raw, err := os.ReadFile(filepath.Join(root, entry.Name(), "meta.json"))
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}

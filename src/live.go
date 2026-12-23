@@ -30,6 +30,9 @@ func liveRanking(todo []probe, test func(probe, *sample) (sample, error), light 
 		} else {
 			results[v] = r
 			if !tty {
+				if r.Edge > 0 {
+					fmt.Printf("selected %d | ", r.Edge)
+				}
 				fmt.Printf("RTT %.1f ms | DOWN %.1f | UP %.1f Mbps\n", r.RTT, r.Down, r.Up)
 			}
 		}
@@ -75,7 +78,11 @@ func liveTable(todo []probe, results map[probe]sample, current probe, step, tota
 		return fmt.Sprintf("%02d %5.1f %7.1f %7.1f    ", id, r.RTT, r.Down, r.Up)
 	}
 	for _, m := range order {
-		fmt.Fprintf(&b, "  %-15s%s%s\n", label(m), cell(probe{m, false}), cell(probe{m, true}))
+		title := label(m)
+		if v := results[probe{m, false}]; v.Edge > 0 {
+			title = cloudLabel(v)
+		}
+		fmt.Fprintf(&b, "  %-15s%s%s\n", title, cell(probe{m, false}), cell(probe{m, true}))
 	}
 	passed := 0
 	for _, r := range results {

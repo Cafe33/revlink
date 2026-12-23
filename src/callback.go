@@ -67,10 +67,9 @@ func (p pair) receive(d tls.Dialer) (net.Conn, error) {
 			raw.Close()
 			continue
 		}
-		c := tls.Client(raw, d.Config)
-		c.SetDeadline(time.Now().Add(4 * time.Second))
-		if e = c.Handshake(); e != nil {
-			c.Close()
+		c, e := chromeHandshake(context.Background(), raw, d.Config, []string{"h2", "http/1.1"})
+		if e != nil {
+			raw.Close()
 			return nil, fmt.Errorf("callback TLS: %w", e)
 		}
 		return c, nil

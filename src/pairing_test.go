@@ -43,6 +43,12 @@ func TestPairing(t *testing.T) {
 	}
 	key, _ := base64.RawURLEncoding.DecodeString(p.Token)
 	for _, m := range append(append([]string{}, modes...), "bound") {
+		if m == "icmp" {
+			if err := icmpLoopbackReady(); err != nil {
+				t.Log("skip icmp:", err)
+				continue
+			}
+		}
 		if e := p.call(selection{Mode: m, SNI: "test.example.org"}); e != nil {
 			t.Fatal(m, e)
 		}
@@ -64,6 +70,12 @@ func TestPairing(t *testing.T) {
 		t.Fatal(e)
 	}
 	for _, mode := range append(append([]string{}, modes...), "bound") {
+		if mode == "icmp" {
+			if err := icmpLoopbackReady(); err != nil {
+				t.Log("skip reverse icmp:", err)
+				continue
+			}
+		}
 		r, e := p.reverseTest(ctx, mode, "test.example.org", stage, 1)
 		if e != nil || !r.Reverse || r.score() <= 0 {
 			t.Fatal("reverse", mode, e, r)

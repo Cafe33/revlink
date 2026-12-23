@@ -16,6 +16,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"sync"
@@ -26,10 +27,7 @@ func cloudMode(m string) bool { return m == "cf-ws" || m == "cf-grpc" }
 func (p pair) cloud() bool    { return net.ParseIP(p.IP) == nil }
 func (p pair) reserved(port int) bool {
 	if p.cloud() {
-		if p.Iran != "" {
-			return false
-		}
-		return port == 443
+		return port == p.Base
 	}
 	if p.Iran != "" {
 		if p.Split {
@@ -71,6 +69,7 @@ func edgeAddr(a string) bool {
 
 type cfKey struct{}
 type edgeQueue struct {
+	port int
 	in   chan net.Conn
 	done chan struct{}
 	once sync.Once
@@ -86,7 +85,7 @@ func (q *edgeQueue) Accept() (net.Conn, error) {
 	}
 }
 func (q *edgeQueue) Close() error   { q.once.Do(func() { close(q.done) }); return nil }
-func (q *edgeQueue) Addr() net.Addr { return &net.TCPAddr{Port: 443} }
+func (q *edgeQueue) Addr() net.Addr { return &net.TCPAddr{Port: q.port} }
 func (q *edgeQueue) deliver(c net.Conn) bool {
 	select {
 	case <-q.done:
@@ -114,6 +113,7 @@ func (h *edgeHub) listen(ctx context.Context, mode string, cfg *tls.Config) net.
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	q := newQueue()
+	q.port = h.control.port
 	h.data = q
 	h.mode = mode
 	context.AfterFunc(ctx, func() { q.Close() })
@@ -323,11 +323,15 @@ func serveOrigin(ctx context.Context, p pair, root, host string) error {
 	if e != nil {
 		return e
 	}
-	ln, e := net.Listen("tcp", ":443")
+	if !allowedEdge("cf-ws", strconv.Itoa(p.Base)) {
+		return errors.New("unsupported HTTPS port")
+	}
+	ln, e := net.Listen("tcp", ":"+strconv.Itoa(p.Base))
 	if e != nil {
 		return e
 	}
 	hub := newHub(name)
+	hub.control.port = p.Base
 	ctx, cancel := context.WithCancel(context.WithValue(ctx, cfKey{}, hub))
 	defer cancel()
 	srv := &http.Server{Handler: hub, HTTP2: h2Settings(), TLSConfig: hub.originTLS(), ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 90 * time.Second}
@@ -342,21 +346,18 @@ func serveOrigin(ctx context.Context, p pair, root, host string) error {
 		return e
 	}
 }
-func cloudSetup() error {
-	l, e := net.Listen("tcp", ":443")
-	if e != nil {
-		return fmt.Errorf("dedicated port 443 required, no service changed: %w", e)
-	}
-	l.Close()
-	return createAgentFor(true)
-}
 func (p pair) controlDial() (net.Conn, error) {
 	base := clientTLS(p.Pin, "")
 	if !p.cloud() {
-		return base.Dial("tcp4", p.addr("control"))
+		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		defer cancel()
+		return chromeDial(ctx, base.Config, base.NetDialer, "tcp4", p.addr("control"), []string{"h2", "http/1.1"})
 	}
 	var failures []error
 	for _, m := range []string{"cf-grpc", "cf-ws"} {
+		if !allowedEdge(m, strconv.Itoa(p.Base)) {
+			continue
+		}
 		ctx, cancel := context.WithCancel(context.Background())
 		d, e := newLinkDialer(ctx, m, p.addr(m), base, nil)
 		if e == nil {
@@ -381,7 +382,7 @@ type edgeControl struct {
 func (c *edgeControl) Close() error { defer c.cancel(); return c.Conn.Close() }
 func (d *linkDialer) outerTLS() *tls.Config {
 	if cloudMode(d.mode) {
-		return &tls.Config{MinVersion: tls.VersionTLS12, ServerName: d.edgeHost, RootCAs: d.tcp.Config.RootCAs}
+		return d.edgeTLS()
 	}
 	return d.tcp.Config.Clone()
 }
@@ -395,23 +396,19 @@ func (d *linkDialer) webDial(ctx context.Context, n, a string) (net.Conn, error)
 	if d.edgeConnect != nil {
 		return d.edgeConnect(ctx, n, a)
 	}
-	ips, e := net.DefaultResolver.LookupNetIP(ctx, "ip", d.edgeHost)
-	if e != nil {
-		return nil, e
-	}
-	for _, ip := range ips {
-		addr := net.JoinHostPort(ip.String(), d.edgePort)
-		if !edgeAddr(addr) {
-			continue
+	ips := d.pick.IPs
+	if len(ips) == 0 {
+		list, e := liveEdges(ctx, d.edgeHost)
+		if e != nil {
+			return nil, e
 		}
-		conn, err := d.tcp.NetDialer.DialContext(ctx, "tcp", addr)
-		if err == nil {
-			return conn, nil
+		ips = prioritize(list, d.preferred)
+	}
+	c, e := d.fastTCP(ctx, ips, d.tcp.NetDialer.DialContext)
+	if e == nil {
+		if a, ok := ctx.Value(attemptKey{}).(*edgeAttempt); ok {
+			a.record(c)
 		}
-		e = err
 	}
-	if e != nil {
-		return nil, e
-	}
-	return nil, errors.New("no Cloudflare edge address found, check orange cloud DNS")
+	return c, e
 }

@@ -38,7 +38,7 @@ func header(name string) {
 	if demo {
 		badge = gold("  DEMO  /  SIMULATED DATA")
 	}
-	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.6 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
+	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.8 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
 	line()
 }
 func menuTitle(title string, items []string) {
@@ -107,7 +107,7 @@ func (s screen) draw(n int, rank []sample) {
 	header(title)
 	route := "Direct + Reverse"
 	if s.p.cloud() {
-		route = "Cloudflare  /  TLS 443"
+		route = fmt.Sprintf("Cloudflare  /  TLS %d", s.p.Base)
 	}
 	fmt.Printf("  %s   %s\n", aqua(route), muted(s.p.IP))
 	pos := n * 28 / a
@@ -293,7 +293,7 @@ func (p pair) benchUI(m *menuReader, name string) (sample, bool, error) {
 	if !p.cloud() {
 		fmt.Println("  Checking latency ...")
 		s.info = "  Iran -> Kharej  " + icmpReport(p.IP)
-		if e = p.call(selection{Mode: "icmp"}); e != nil {
+		if e = p.call(selection{Mode: "icmp-ping"}); e != nil {
 			s.info += "\n  Peer ICMP unavailable"
 		}
 		if e = initKeys([]string{"--dir", filepath.Join(root, "keys"), "--sni", name}); e != nil {
@@ -315,7 +315,7 @@ func preview() error {
 	demo = true
 	m := &menuReader{input: bufio.NewScanner(os.Stdin)}
 	for {
-		i, e := m.choice("RevLink v4.5.6", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
+		i, e := m.choice("RevLink v4.5.8", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
 		if e != nil || i == 7 {
 			return nil
 		}
@@ -365,13 +365,9 @@ func preview() error {
 			}
 			return a, nil
 		})
-		render45(rows, groupOptions(rows))
-		raw, e := m.read("  Route ID  /  0 back   > ")
-		num, _ := strconv.Atoi(raw)
-		yes := num > 0 && num <= len(rows)+1
-		v := sample{Mode: "balance"}
-		if yes && num <= len(rows) {
-			v = rows[num-1]
+		v, yes, e := m.chooseRank(rows, groupOptions(rows), nil, false)
+		if len(v.Picks) > 0 {
+			v.Mode = "balance"
 		}
 		if e != nil {
 			return nil
