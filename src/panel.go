@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.13"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.14"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -129,6 +129,7 @@ func panelStart() {
 	}
 	barPanel()
 }
+func tunnelNumber(n int) string { return fmt.Sprintf("%-4s", fmt.Sprintf("[%d]", n)) }
 func panelHome(rows []panelRow) {
 	panelStart()
 	up := 0
@@ -140,7 +141,7 @@ func panelHome(rows []panelRow) {
 	fmt.Printf("  %-41s %s\n\n", "Tunnels", lime(fmt.Sprintf("%d online", up))+muted(fmt.Sprintf("   /   %d total", len(rows))))
 	fmt.Println(muted("  ID    NAME      ROLE     ROUTE              STATE      LIVE    RAM MiB"))
 	for i, p := range rows {
-		fmt.Printf("  %s  %-8s  %-7s  %-17s  %s%4s  %9s\n", aqua(fmt.Sprintf("[%02d]", i+1)), p.short, clipPanel(p.role, 7), clipPanel(p.route, 17), panelState(p.state), clipPanel(p.streams, 4), clipPanel(p.mem, 9))
+		fmt.Printf("  %s  %-8s  %-7s  %-17s  %s%4s  %9s\n", aqua(tunnelNumber(i+1)), p.short, clipPanel(p.role, 7), clipPanel(p.route, 17), panelState(p.state), clipPanel(p.streams, 4), clipPanel(p.mem, 9))
 		if strings.HasPrefix(p.rec.Endpoint, "Peer: ") {
 			fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 55))
 			fmt.Println(muted("        Peer   ") + aqua(strings.TrimPrefix(p.rec.Endpoint, "Peer: ")))
@@ -153,7 +154,7 @@ func panelHome(rows []panelRow) {
 	}
 	barPanel()
 	fmt.Println("  " + panelKey("#", "Open") + "   " + panelKey("n", "New") + "   " + panelKey("m", "Monitor") + "   " + panelKey("c", "Classic menu") + "   " + panelKey("q", "Quit"))
-	fmt.Println(muted("  [r] New with role selection    /    Enter to refresh"))
+	fmt.Println("  " + panelKey("u", "Update") + "   " + panelKey("r", "Choose role") + muted("   /   Enter to refresh"))
 }
 func panelPair(a, b string) {
 	fmt.Printf("  %s%s\n", panelKey(a[:1], fmt.Sprintf("%-31s", a[1:])), panelKey(b[:1], b[1:]))
@@ -293,6 +294,15 @@ func (m *menuReader) dashboard() error {
 			continue
 		case "c":
 			return classicMenu(m)
+		case "u":
+			ok, err := m.confirmUpdate()
+			if err != nil || !ok {
+				continue
+			}
+			e = updatePanel()
+			if e == nil {
+				return nil
+			}
 		case "n", "r":
 			i := savedRole(list)
 			if i == 0 || strings.EqualFold(k, "r") {

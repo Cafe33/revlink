@@ -38,7 +38,7 @@ func header(name string) {
 	if demo {
 		badge = gold("  DEMO  /  SIMULATED DATA")
 	}
-	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.13 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
+	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.5.14 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
 	line()
 }
 func menuTitle(title string, items []string) {
@@ -315,7 +315,7 @@ func preview() error {
 	demo = true
 	m := &menuReader{input: bufio.NewScanner(os.Stdin)}
 	for {
-		i, e := m.choice("RevLink v4.5.13", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
+		i, e := m.choice("RevLink v4.5.14", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
 		if e != nil || i == 7 {
 			return nil
 		}

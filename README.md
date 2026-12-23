@@ -1,4 +1,4 @@
-# RevLink 4.5.13 | Linux
+# RevLink 4.5.14 | Linux
 
 ## One installer for both roles
 
@@ -8,8 +8,15 @@ Run as root on either host. This includes the dashboard. Upgrades can briefly di
 bash <(curl -fsSL https://raw.githubusercontent.com/Cafe33/revlink/main/install.sh)
 ```
 
-Open again with `/opt/revlink-v42/revlink menu`. Use this command even if you previously installed the separate panel. No separate dashboard installation is needed.
+## Menu
 
+```bash
+/opt/revlink-v42/revlink menu
+```
+
+Use this command even if you previously installed the separate panel. No separate dashboard installation is needed.
+
+- Press **u** then Enter to update this host from GitHub. Confirm with **y** or press Enter to cancel. A working curl installation is required. Repeat separately on the other host.
 - Press **n** to add a tunnel. With no saved role or mixed roles, select Kharej or Iran.
 - On a Kharej host, **n** starts code generation. On Iran, **n** asks for the private code. Roles come from the saved tunnel records, including stopped tunnels.
 - Press **r** on the dashboard to choose the role manually.
@@ -17,7 +24,7 @@ Open again with `/opt/revlink-v42/revlink menu`. Use this command even if you pr
 
 ## Manual installation
 
-### RevLink 4.5.13 on both servers
+### RevLink 4.5.14 on both servers
 
 [Download revlink-main.zip](https://github.com/Cafe33/revlink/archive/refs/heads/main.zip) and upload it to `/root/` on each Linux server. Run as root with Bash, unzip, sha256sum and flock installed. The installer selects AMD64, ARM64 or ARMv7 automatically.
 
@@ -27,7 +34,13 @@ Open again with `/opt/revlink-v42/revlink menu`. Use this command even if you pr
 ( dir=$(mktemp -d) && unzip -q /root/revlink-main.zip -d "$dir" && cd "$dir/revlink-main" && bash install-local.sh )
 ```
 
-If you already extracted the package, run `bash install-local.sh` from its root directory. Reopen the menu with `/opt/revlink-v42/revlink menu`.
+If you already extracted the GitHub ZIP into /root/revlink-main, run:
+
+```bash
+cd /root/revlink-main && bash install-local.sh
+```
+
+ Reopen the menu with `/opt/revlink-v42/revlink menu`.
 
 ## Reverse Cloudflare
 Upgrade both hosts before generating a new RV45 code. Enter Iran's public IP or DNS-only hostname on Kharej. The next optional field accepts a separate proxied hostname pointing to Iran. Enter skips it. The Iranian side still accepts a separate optional Kharej hostname for direct tests. Reverse WSS and gRPC are measured after regular routes and before the final retests. D and R identify the two Cloudflare directions. A working independent pairing path remains necessary.
@@ -45,7 +58,7 @@ Extract this ZIP into a new directory. On each host run as root:
 
 The dashboard uses /opt/revlink-v42/revlink menu. Existing revlink-v42 portal and bridge units and /etc/revlink-v42 metadata are reused in place. The installer restarts running managed services one at a time. Sessions may disconnect. A service that was stopped remains stopped. Keep a backup of /etc/revlink-v42 and your previous release. Run install-local.sh from that release to roll back. The separate Edge preview is left alone. Its settings are not imported. Avoid allocating its active ports twice.
 
-For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.13 files on main.
+For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.14 files on main.
 
 ## New pair
 1. On Kharej choose n then 1. Supply the actual public IPv4 of Iran or a DNS-only hostname resolving to it. The outbound source address must match. Copy the fresh private RV45 code securely. Do not post the code or key files. Old RV42 Cloudflare-only codes are for legacy connections and do not enable unified testing.

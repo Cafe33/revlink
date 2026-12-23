@@ -43,7 +43,7 @@ func TestConsole455(t *testing.T) {
 	cmd.Env = append(os.Environ(), "RV455_SUB=preview")
 	cmd.Stdin = strings.NewReader("\n7\n")
 	out, e := cmd.CombinedOutput()
-	if e != nil || bytes.Contains(out, []byte("Resources active=")) || bytes.Contains(out, []byte("Enter one of")) || !bytes.Contains(out, []byte("4.5.13")) {
+	if e != nil || bytes.Contains(out, []byte("Resources active=")) || bytes.Contains(out, []byte("Enter one of")) || !bytes.Contains(out, []byte("4.5.14")) {
 		t.Fatalf("%s %v", out, e)
 	}
 	r := menuReader{input: bufio.NewScanner(strings.NewReader("abc\n2\n"))}

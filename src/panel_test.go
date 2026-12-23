@@ -28,3 +28,11 @@ func TestDashboard(t *testing.T) {
 		fmt.Println("ENDSNAP")
 	}
 }
+
+func TestTunnelNumber(t *testing.T) {
+	for n, want := range map[int]string{1: "[1] ", 2: "[2] ", 5: "[5] ", 10: "[10]", 100: "[100]"} {
+		if got := tunnelNumber(n); got != want {
+			t.Errorf("%d: got %q want %q", n, got, want)
+		}
+	}
+}
