@@ -16,21 +16,21 @@ If you already extracted the package, run `bash install-local.sh` from its root 
 
 ### Optional panel on Kharej only
 
-If RevLink 4.5.9 is already installed, you can skip the main installation. Upload [revlink-panel-4510.zip](https://raw.githubusercontent.com/Cafe33/revlink/main/revlink-panel-4510.zip) to `/root/` on Kharej and run as root. This leaves running tunnel services untouched.
+If RevLink 4.5.9 is already installed, you can skip the main installation. Upload [revlink-panel-4511.zip](https://raw.githubusercontent.com/Cafe33/revlink/main/revlink-panel-4511.zip) to `/root/` on Kharej and run as root. This leaves running tunnel services untouched.
 
 ```bash
-( dir=$(mktemp -d) && unzip -q /root/revlink-panel-4510.zip -d "$dir" && cd "$dir" && bash install-panel.sh )
+( dir=$(mktemp -d) && unzip -q /root/revlink-panel-4511.zip -d "$dir" && cd "$dir" && bash install-panel.sh )
 ```
 
-## Kharej dashboard 4.5.10
+## Kharej dashboard 4.5.11
 
-[Download the panel with source](./revlink-panel-4510.zip) or run as root on an existing 4.5.9 Kharej host with curl and unzip installed.
+[Download the panel with source](./revlink-panel-4511.zip) or run as root on an existing 4.5.9 Kharej host with curl and unzip installed.
 
 ```bash
 bash <(curl -fsSL https://raw.githubusercontent.com/Cafe33/revlink/main/install-panel.sh)
 ```
 
-Open again with `/opt/revlink-v42/revlink-panel menu`. The Iran line shows the saved IP, hostname and reverse Cloudflare name when available. It does not verify live connectivity. This optional dashboard leaves the service binary and running connections intact. The standard installer below still installs 4.5.9.
+Open again with `/opt/revlink-v42/revlink-panel menu`. The Peer field shows the configured Cloudflare domain first for Cloudflare routes and labels the Kharej IP, Iran hostname and Iran IP separately when available. Balancer entries can show multiple configured domains. It does not verify live connectivity. This optional dashboard leaves the service binary and running connections intact. The standard installer below still installs 4.5.9.
 
 ## Reverse Cloudflare
 Upgrade both hosts before generating a new RV45 code. Enter Iran's public IP or DNS-only hostname on Kharej. The next optional field accepts a separate proxied hostname pointing to Iran. Enter skips it. The Iranian side still accepts a separate optional Kharej hostname for direct tests. Reverse WSS and gRPC are measured after regular routes and before the final retests. D and R identify the two Cloudflare directions. A working independent pairing path remains necessary.

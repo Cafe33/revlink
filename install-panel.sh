@@ -6,7 +6,7 @@ for tool in curl unzip sha256sum; do command -v "$tool" >/dev/null || { echo "Mi
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
 cd "$tmp"
-curl -fSL --retry 3 --connect-timeout 15 https://raw.githubusercontent.com/Cafe33/revlink/main/revlink-panel-4510.zip -o panel.zip
-echo '5b1b5c48fed71c07267820a7f77d251cd7f2da62e9a2228cddbf9e1b8c3819d7  panel.zip' | sha256sum -c -
+curl -fSL --retry 3 --connect-timeout 15 https://raw.githubusercontent.com/Cafe33/revlink/main/revlink-panel-4511.zip -o panel.zip
+echo '96a5f2dcd925136bdd748bba463841cd9c4f02bae3f94aaecf51024bf7d82e2d  panel.zip' | sha256sum -c -
 unzip -q panel.zip
 bash install-panel.sh
