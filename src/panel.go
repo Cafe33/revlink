@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.12"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.13"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -143,7 +143,7 @@ func panelHome(rows []panelRow) {
 		fmt.Printf("  %s  %-8s  %-7s  %-17s  %s%4s  %9s\n", aqua(fmt.Sprintf("[%02d]", i+1)), p.short, clipPanel(p.role, 7), clipPanel(p.route, 17), panelState(p.state), clipPanel(p.streams, 4), clipPanel(p.mem, 9))
 		if strings.HasPrefix(p.rec.Endpoint, "Peer: ") {
 			fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 55))
-			fmt.Println(muted("        Peer   ") + aqua(strings.ReplaceAll(strings.TrimPrefix(p.rec.Endpoint, "Peer: "), " | ", "\n               ")))
+			fmt.Println(muted("        Peer   ") + aqua(strings.TrimPrefix(p.rec.Endpoint, "Peer: ")))
 			continue
 		}
 		fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 30) + muted("    Peer  ") + clipPanel(strings.TrimPrefix(p.rec.Endpoint, "paired "), 23))
@@ -167,7 +167,7 @@ func panelDetail(p panelRow) {
 	fmt.Printf("  %-10s%-26s%-12s%s\n", "Down Mbps", p.down, "Up Mbps", p.up)
 	fmt.Println("  Ports     " + clipPanel(p.ports, 60))
 	if strings.HasPrefix(p.rec.Endpoint, "Peer: ") {
-		fmt.Println("  Peer      " + aqua(strings.ReplaceAll(strings.TrimPrefix(p.rec.Endpoint, "Peer: "), " | ", "\n               ")))
+		fmt.Println("  Peer      " + aqua(strings.TrimPrefix(p.rec.Endpoint, "Peer: ")))
 	} else {
 		fmt.Println("  Endpoint  " + clipPanel(p.rec.Endpoint, 60))
 	}

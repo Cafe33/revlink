@@ -4,57 +4,25 @@ import (
 	"encoding/json"
 	"net"
 	"path/filepath"
-	"strings"
 )
 
+// Use the first configured route for a balancer. This is not a live socket lookup.
 func iranPeer(root string, s selection) string {
-	var p struct{ Iran, IP string }
-	_ = json.Unmarshal([]byte(readText(filepath.Join(root, "pair.json"))), &p)
-	ip := p.Iran
-	if net.ParseIP(ip) == nil {
-		if !cloudMode(s.Mode) {
-			ip = s.Peer
+	route := s
+	if s.Mode == "balance" && len(s.Group) > 0 {
+		route = s.Group[0]
+	}
+	if cloudMode(route.Mode) && route.SNI != "" {
+		if n, err := domain(route.SNI); err == nil && n != "" {
+			return cleanPanel(n)
 		}
 	}
-	if net.ParseIP(ip) == nil {
-		ip = ""
+	var p struct{ Iran string }
+	if json.Unmarshal([]byte(readText(filepath.Join(root, "pair.json"))), &p) == nil && net.ParseIP(p.Iran) != nil {
+		return p.Iran
 	}
-	name := strings.TrimSpace(readText(filepath.Join(root, "iran-host")))
-	if name != "" {
-		if n, e := domain(name); e == nil {
-			name = n
-		} else {
-			name = ""
-		}
+	if !cloudMode(route.Mode) && net.ParseIP(s.Peer) != nil {
+		return s.Peer
 	}
-	parts := []string{}
-	if net.ParseIP(p.IP) != nil {
-		parts = append(parts, "Kharej "+p.IP)
-	}
-	if name != "" {
-		parts = append(parts, "Iran "+name)
-	}
-	if ip != "" {
-		parts = append(parts, "Iran "+ip)
-	}
-	seen := map[string]bool{}
-	for _, v := range append([]selection{s}, s.Group...) {
-		if cloudMode(v.Mode) && v.SNI != "" {
-			if n, e := domain(v.SNI); e == nil {
-				side := "Kharej"
-				if v.Reverse {
-					side = "Iran"
-				}
-				item := "CF " + side + " " + n
-				if !seen[item] {
-					parts = append([]string{item}, parts...)
-					seen[item] = true
-				}
-			}
-		}
-	}
-	if len(parts) == 0 {
-		return "unknown"
-	}
-	return cleanPanel(strings.Join(parts, " | "))
+	return "unknown"
 }

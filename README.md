@@ -1,4 +1,4 @@
-# RevLink 4.5.12 | Linux
+# RevLink 4.5.13 | Linux
 
 ## One installer for both roles
 
@@ -13,11 +13,11 @@ Open again with `/opt/revlink-v42/revlink menu`. Use this command even if you pr
 - Press **n** to add a tunnel. With no saved role or mixed roles, select Kharej or Iran.
 - On a Kharej host, **n** starts code generation. On Iran, **n** asks for the private code. Roles come from the saved tunnel records, including stopped tunnels.
 - Press **r** on the dashboard to choose the role manually.
-- On Kharej, **Peer** lists the configured Cloudflare domain when applicable, plus the saved Kharej and Iran addresses where available. These are configuration details, not live connectivity checks.
+- On Kharej, **Peer** shows only the Cloudflare hostname or the Iran IP. Balancers show the first configured route, not live failover status.
 
 ## Manual installation
 
-### RevLink 4.5.12 on both servers
+### RevLink 4.5.13 on both servers
 
 [Download revlink-main.zip](https://github.com/Cafe33/revlink/archive/refs/heads/main.zip) and upload it to `/root/` on each Linux server. Run as root with Bash, unzip, sha256sum and flock installed. The installer selects AMD64, ARM64 or ARMv7 automatically.
 
@@ -45,7 +45,7 @@ Extract this ZIP into a new directory. On each host run as root:
 
 The dashboard uses /opt/revlink-v42/revlink menu. Existing revlink-v42 portal and bridge units and /etc/revlink-v42 metadata are reused in place. The installer restarts running managed services one at a time. Sessions may disconnect. A service that was stopped remains stopped. Keep a backup of /etc/revlink-v42 and your previous release. Run install-local.sh from that release to roll back. The separate Edge preview is left alone. Its settings are not imported. Avoid allocating its active ports twice.
 
-For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.12 files on main.
+For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.13 files on main.
 
 ## New pair
 1. On Kharej choose n then 1. Supply the actual public IPv4 of Iran or a DNS-only hostname resolving to it. The outbound source address must match. Copy the fresh private RV45 code securely. Do not post the code or key files. Old RV42 Cloudflare-only codes are for legacy connections and do not enable unified testing.
