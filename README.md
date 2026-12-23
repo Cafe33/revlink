@@ -1,5 +1,27 @@
 # RevLink 4.5.9 | Linux
 
+## Manual installation
+
+### RevLink 4.5.9 on both servers
+
+[Download revlink-main.zip](https://github.com/Cafe33/revlink/archive/refs/heads/main.zip) and upload it to `/root/` on each Linux server. Run as root with Bash, unzip, sha256sum and flock installed. The installer selects AMD64, ARM64 or ARMv7 automatically.
+
+**Upgrading an existing installation?** Back up `/etc/revlink-v42` first. Replacing the tunnel binary can restart managed services one at a time and briefly interrupt active sessions.
+
+```bash
+( dir=$(mktemp -d) && unzip -q /root/revlink-main.zip -d "$dir" && cd "$dir/revlink-main" && bash install-local.sh )
+```
+
+If you already extracted the package, run `bash install-local.sh` from its root directory. Reopen the menu with `/opt/revlink-v42/revlink menu`.
+
+### Optional panel on Kharej only
+
+If RevLink 4.5.9 is already installed, you can skip the main installation. Upload [revlink-panel-4510.zip](https://raw.githubusercontent.com/Cafe33/revlink/main/revlink-panel-4510.zip) to `/root/` on Kharej and run as root. This leaves running tunnel services untouched.
+
+```bash
+( dir=$(mktemp -d) && unzip -q /root/revlink-panel-4510.zip -d "$dir" && cd "$dir" && bash install-panel.sh )
+```
+
 ## Kharej dashboard 4.5.10
 
 [Download the panel with source](./revlink-panel-4510.zip) or run as root on an existing 4.5.9 Kharej host with curl and unzip installed.
