@@ -41,6 +41,10 @@ func withFirewall(ctx context.Context, root string) context.Context {
 	backend := ""
 	if _, e := command("firewall-cmd", "--state"); e == nil {
 		backend = "firewalld"
+	} else if out, e := command("ufw", "status"); e == nil && strings.HasPrefix(out, "Status: active") {
+		if _, err := exec.LookPath("iptables"); err == nil {
+			backend = "iptables"
+		}
 	} else if out, e := command("nft", "list", "chain", "inet", "filter", "input"); e == nil && strings.Contains(out, "hook input") {
 		backend = "nft"
 	} else if _, e := exec.LookPath("iptables"); e == nil {
@@ -66,7 +70,11 @@ func (f firewall) apply(r rule, add bool) (bool, error) {
 	}
 	tag := filepath.Base(f.root)
 	icmpRule := r.Proto == "icmp" && r.Port == 0 && r.End == 0
-	if !unitID.MatchString(tag) || !cloud && (e != nil || !ip.Is4() || !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() || !icmpRule && r.Port < 10000) || r.End > 65535 || r.End < r.Port || r.End > r.Port+2 || (r.Proto != "tcp" && r.Proto != "udp" && !icmpRule) {
+	customer := strings.HasPrefix(tag, "revlink-v42-bridge-") && r.Source == "0.0.0.0/0" && r.Proto == "tcp" && validPort(r.Port) && r.Port == r.End
+	if customer {
+		source = r.Source
+	}
+	if !unitID.MatchString(tag) || !customer && !cloud && (e != nil || !ip.Is4() || !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() || !icmpRule && r.Port < 10000) || r.End > 65535 || r.End < r.Port || r.End > r.Port+2 || (r.Proto != "tcp" && r.Proto != "udp" && !icmpRule) {
 		return false, errors.New("invalid managed firewall rule")
 	}
 	port := strconv.Itoa(r.Port)
@@ -247,15 +255,26 @@ func permit(ctx context.Context, p pair, mode string) func() {
 	if !ok || !p.Split || f.backend == "" || cloudMode(mode) || !p.validSplit() {
 		return noop
 	}
-	port := p.port(mode, false)
-	r := rule{f.backend, p.Iran, "tcp", port, port}
+	return permitLink(ctx, p.Iran, p.port(mode, false), mode, p.Pin, false)
+}
+func permitLink(ctx context.Context, source string, port int, mode, pin string, reverse bool) func() {
+	noop := func() {}
+	f, ok := ctx.Value(fwKey{}).(firewall)
+	if !ok || f.backend == "" || cloudMode(mode) {
+		return noop
+	}
+	r := rule{f.backend, source, "tcp", port, port}
 	name := fmt.Sprintf("firewall-%d.json", port)
 	if isICMP(mode) {
-		r = rule{f.backend, p.Iran, "icmp", 0, 0}
+		r = rule{f.backend, source, "icmp", 0, 0}
 		name = "firewall-icmp.json"
 	}
 	if nativeLink(mode) {
-		_, r.Source, _, _ = greEnds(p.Pin)
+		a, b, _, _ := greEnds(pin)
+		r.Source = b
+		if reverse {
+			r.Source = a
+		}
 	}
 	if isKCP(mode) {
 		r.Proto = "udp"

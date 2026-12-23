@@ -56,6 +56,11 @@ func (p pair) receive(d tls.Dialer) (net.Conn, error) {
 		return nil, e
 	}
 	defer l.Close()
+	if p.Split && publicIran(p.IP) {
+		fw, cleanup := trialFirewall(context.Background())
+		defer cleanup()
+		defer permitLink(fw, p.IP, p.Base, "control", p.Pin, true)()
+	}
 	deadline := time.Now().Add(14 * time.Second)
 	l.SetDeadline(deadline)
 	for {

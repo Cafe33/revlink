@@ -17,14 +17,18 @@ import (
 
 func groupOptions(rows []sample) []sample {
 	var ok []sample
-	ports := map[int]bool{}
+	ports := map[[2]int]bool{}
 	native := false
 	for _, x := range rows {
-		if nativeLink(x.Mode) && native || x.Edge > 0 && ports[x.Edge] {
+		key := [2]int{x.Edge, 0}
+		if x.Reverse {
+			key[1] = 1
+		}
+		if nativeLink(x.Mode) && native || x.Edge > 0 && ports[key] {
 			continue
 		}
 		native = native || nativeLink(x.Mode)
-		ports[x.Edge] = true
+		ports[key] = true
 		ok = append(ok, x)
 		if len(ok) == 3 {
 			break
@@ -161,6 +165,12 @@ func groupEntry(ctx context.Context, root string) error {
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	for _, x := range g.Entries {
+		if len(x.Args) > 0 && x.Args[0] == "portal" && managedIran(root) {
+			ctx = withFirewall(ctx, root)
+			break
+		}
+	}
 	var ls []net.Listener
 	defer func() {
 		for _, l := range ls {
@@ -174,6 +184,8 @@ func groupEntry(ctx context.Context, root string) error {
 		}
 		ls = append(ls, l)
 	}
+	ctx = iranFirewall(ctx, root)
+	defer permitCustomers(ctx, root, ls)()
 	sock, e := localControl(filepath.Join(root, "speed.sock"))
 	if e != nil {
 		return e
@@ -283,7 +295,13 @@ func installGroup(p pair, rows []sample, ports []int, created ...*string) error 
 		}
 		args := []string{"--dir", k, "--ports", formatPorts(ports), "--transport", x.Mode, "--control", "internal"}
 		if x.Reverse {
-			args = append([]string{"portal", "--link", v.reverseAddr(x.Mode)}, args...)
+			args = append([]string{"portal", "--link", reverseEndpoint(v, x.Mode, x.Edge)}, args...)
+			if cloudMode(x.Mode) {
+				args = append(args, "--cf-origin", x.Name)
+			}
+			if !cloudMode(x.Mode) && p.Split {
+				args = append(args, "--fw-peer", p.IP, "--fw-pin", p.Pin)
+			}
 			if x.Mode == "reality" {
 				args = append(args, "--reality-sni", x.Name)
 			}
@@ -301,6 +319,9 @@ func installGroup(p pair, rows []sample, ports []int, created ...*string) error 
 		cfg.Entries = append(cfg.Entries, startData{p.IP, p.Pin, x.Mode, args})
 	}
 	if e = persist(filepath.Join(root, "routes.json"), cfg); e != nil {
+		return e
+	}
+	if e = markPublicPorts(root, ports); e != nil {
 		return e
 	}
 	if e = p.saveRoute(root, &group); e != nil {

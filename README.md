@@ -1,15 +1,21 @@
-# RevLink 4.5.8 | Linux
+# RevLink 4.5.9 | Linux
+## Reverse Cloudflare
+Upgrade both hosts before generating a new RV45 code. Enter Iran's public IP or DNS-only hostname on Kharej. The next optional field accepts a separate proxied hostname pointing to Iran. Enter skips it. The Iranian side still accepts a separate optional Kharej hostname for direct tests. Reverse WSS and gRPC are measured after regular routes and before the final retests. D and R identify the two Cloudflare directions. A working independent pairing path remains necessary.
+
+## Host firewall
+Run as root. Runtime rules on supported Linux hosts limit tunnel links to their peer and HTTPS origins to Cloudflare IPv4 networks. Public IPv4 TCP customer ports selected during new setup on Iran are opened after binding. Only choose services intended for public access. This can override local deny rules for these ports. Existing entries without the public port marker retain their customer firewall policy on upgrade. Recreating an entry or applying a new route creates a new entry. Outside backend customer ports do not need public access. Firewall tools supported include firewalld, iptables (also for UFW installations with iptables), and nftables inet filter input. Automatic rules are best effort. Check logs and provider ACLs. Restart the corresponding unit after external firewall reloads.
+
 ## Route selection
 All successful routes appear in one continuous list. Direct routes come first, followed by Reverse and Cloudflare. Scores determine order within each section. The top three markers and the recommended route refer to the overall ranking. Enter the displayed ID for a single route, or use the IDs shown below the table for automatic balancing or custom priority. Scroll up in shorter terminals.
 
-## Upgrade from 4.5.6 or 4.5.7
+## Upgrade from 4.5.6 through 4.5.8
 Extract this ZIP into a new directory. On each host run as root:
 
     sha256sum -c SHA256SUMS && bash install-local.sh
 
 The dashboard uses /opt/revlink-v42/revlink menu. Existing revlink-v42 portal and bridge units and /etc/revlink-v42 metadata are reused in place. The installer restarts running managed services one at a time. Sessions may disconnect. A service that was stopped remains stopped. Keep a backup of /etc/revlink-v42 and your previous release. Run install-local.sh from that release to roll back. The separate Edge preview is left alone. Its settings are not imported. Avoid allocating its active ports twice.
 
-For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.8 files on main.
+For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.9 files on main.
 
 ## New pair
 1. On Kharej choose n then 1. Supply the actual public IPv4 of Iran or a DNS-only hostname resolving to it. The outbound source address must match. Copy the fresh private RV45 code securely. Do not post the code or key files. Old RV42 Cloudflare-only codes are for legacy connections and do not enable unified testing.

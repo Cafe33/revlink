@@ -7,7 +7,7 @@ aarch64|arm64) a=arm64 ;;
 armv7l) a=armv7 ;;
 *) echo "Unsupported CPU"; exit 1 ;;
 esac
-b="revlink-v458-linux-$a"
+b="revlink-v459-linux-$a"
 grep "  $b$" SHA256SUMS | sha256sum -c -
 chmod 755 "$b"
 exec "./$b" cf-ports "$@"

@@ -33,6 +33,12 @@ func (p pair) launch(ctx context.Context, s selection, root, host string) (*live
 	if len(s.Group) > 0 {
 		return p.launchGroup(ctx, s, root, host)
 	}
+	if s.Reverse && cloudMode(s.Mode) {
+		if e := p.checkReverseEdge(s); e != nil {
+			return nil, e
+		}
+		return p.runChosen(ctx, s, root, host)
+	}
 	if s.Edge != 0 {
 		return p.launchEdge(ctx, s, root, host)
 	}
@@ -79,7 +85,20 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 		_, peer, _, _ = greEnds(p.Pin)
 	}
 	addr := net.JoinHostPort(peer, strconv.Itoa(p.port(s.Mode, true)))
+	if cloudMode(s.Mode) {
+		if err := p.checkReverseEdge(s); err != nil {
+			return nil, err
+		}
+		addr = net.JoinHostPort(p.IranCF, strconv.Itoa(s.Edge))
+	}
 	ctx, stop := context.WithCancel(context.WithValue(ctx, bridgeContextKey{}, bridgeConfig{key, s.Pin, host, probe}))
+	var ready chan error
+	wait := 60 * time.Millisecond
+	if probe && cloudMode(s.Mode) {
+		ready = make(chan error, 1)
+		ctx = context.WithValue(ctx, reverseReadyKey{}, ready)
+		wait = 18 * time.Second
+	}
 	run := &live{stop, make(chan error, 1)}
 	go func() {
 		run.done <- bridge(ctx, []string{"--connect", addr, "--dir", filepath.Join(root, "keys"), "--ports", ports, "--sni", s.SNI, "--transport", s.Mode, "--pool", pool})
@@ -91,7 +110,17 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 			e = errors.New("early exit")
 		}
 		return nil, e
-	case <-time.After(60 * time.Millisecond):
+	case err := <-ready:
+		if err != nil {
+			run.close()
+			return nil, err
+		}
+		return run, nil
+	case <-time.After(wait):
+		if ready != nil {
+			run.close()
+			return nil, errors.New("reverse Cloudflare handshake timed out")
+		}
 		return run, nil
 	}
 }
@@ -108,17 +137,36 @@ func socketMeasure(path, mode string, ticks byte) (sample, error) {
 	}
 	return exchange(c, r, ticks)
 }
-func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks byte) (sample, error) {
+func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks byte, cfPort ...int) (sample, error) {
 	r := sample{Mode: mode, Path: label(mode), Reverse: true}
+	edge := 0
+	if len(cfPort) > 0 {
+		edge = cfPort[0]
+	}
 	sock := filepath.Join(root, "r.sock")
 	keys := filepath.Join(root, "keys")
+	if p.Split && publicIran(p.IP) && edge == 0 {
+		trialCtx, release := trialFirewall(ctx)
+		defer release()
+		ctx = trialCtx
+	}
 	ctx, stop := context.WithCancel(ctx)
 	done := make(chan error, 1)
 	go func() {
-		done <- portal(ctx, []string{"--reality-sni", name, "--dir", keys, "--transport", mode, "--link", p.reverseAddr(mode), "--control", sock, "--ports", "1", "--probe-only"})
+		args := []string{"--reality-sni", name, "--dir", keys, "--transport", mode, "--link", reverseEndpoint(p, mode, edge), "--control", sock, "--ports", "1", "--probe-only"}
+		if edge > 0 {
+			args = append(args, "--cf-origin", name)
+		} else if p.Split && publicIran(p.IP) {
+			args = append(args, "--fw-peer", p.IP, "--fw-pin", p.Pin)
+		}
+		done <- portal(ctx, args)
 	}()
 	defer func() { stop(); <-done }()
-	until := time.Now().Add(3 * time.Second)
+	wait := 3 * time.Second
+	if edge > 0 {
+		wait = 30 * time.Second
+	}
+	until := time.Now().Add(wait)
 	for {
 		select {
 		case e := <-done:
@@ -134,9 +182,12 @@ func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks by
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	s := selection{Mode: mode, Reverse: true, SNI: name, Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token"))}
+	s := selection{Mode: mode, Edge: edge, Reverse: true, SNI: name, Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token"))}
 	if e := p.call(s); e != nil {
 		return r, e
+	}
+	if edge > 0 {
+		defer p.call(selection{Mode: "pause"})
 	}
 	return socketMeasure(sock, mode, ticks)
 }

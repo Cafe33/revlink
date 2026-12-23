@@ -33,6 +33,7 @@ type pair struct {
 	Split               bool `json:"Split,omitempty"`
 	ctrl                int
 	renew, domainName   string
+	IranCF              string `json:",omitempty"`
 }
 type activeKey struct{}
 type selection struct {
@@ -80,6 +81,12 @@ func parseCode(s string, saved bool) (pair, error) {
 	}
 	if p.Split != strings.HasPrefix(s, "RV45.") || p.Split && !p.validSplit() {
 		return p, errors.New("invalid port layout")
+	}
+	if p.IranCF != "" {
+		n, err := domain(p.IranCF)
+		if err != nil || n != p.IranCF || !p.Split {
+			return p, errors.New("invalid Iran Cloudflare hostname")
+		}
 	}
 	hash, h := hex.DecodeString(p.Pin)
 	key, k := base64.RawURLEncoding.DecodeString(p.Token)
@@ -175,7 +182,11 @@ func (l *live) close() {
 	}
 }
 func (p pair) runChosen(ctx context.Context, s selection, root, host string) (*live, error) {
-	if p.cloud() != cloudMode(s.Mode) || p.cloud() && s.Reverse {
+	if cloudMode(s.Mode) && s.Reverse {
+		if err := p.checkReverseEdge(s); err != nil {
+			return nil, err
+		}
+	} else if p.cloud() != cloudMode(s.Mode) || p.cloud() && s.Reverse {
 		return nil, errors.New("route mismatch")
 	}
 	if !validMode(s.Mode) || nativeLink(s.Mode) && p.GRE == "" {

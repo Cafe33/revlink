@@ -126,6 +126,13 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		s.Name = domainName
 		return s, e
 	}
+	if cloudMode(v.m) && v.rev {
+		return bestCloud(v.m, prior, func(port int) (sample, error) {
+			r, e := p.reverseTest(context.Background(), v.m, p.IranCF, root, p.ticks(20), port)
+			r.Name = p.IranCF
+			return r, e
+		})
+	}
 	if cloudMode(v.m) {
 		if _, err := liveEdges(context.Background(), domainName); err != nil {
 			return sample{}, err
@@ -234,6 +241,9 @@ func bestCloud(mode string, prior *sample, try func(int) (sample, error)) (sampl
 			continue
 		}
 		r, err := try(port)
+		if deniedEdge(err) {
+			return sample{}, fmt.Errorf("%d: %w", port, err)
+		}
 		if err == nil && r.score() > 0 {
 			r.Edge = port
 			r.Mode = mode
@@ -257,7 +267,11 @@ func bestCloud(mode string, prior *sample, try func(int) (sample, error)) (sampl
 }
 func cloudLabel(s sample) string {
 	if s.Edge > 0 && cloudMode(s.Mode) {
-		return fmt.Sprintf("%s:%d", label(s.Mode), s.Edge)
+		prefix := "D"
+		if s.Reverse {
+			prefix = "R"
+		}
+		return fmt.Sprintf("%s %s:%d", prefix, label(s.Mode), s.Edge)
 	}
 	return label(s.Mode)
 }
@@ -342,7 +356,7 @@ func draw45(rows, rank, group []sample, light bool) {
 		for _, x := range group {
 			ids = append(ids, fmt.Sprintf("%02d", id45(rows, x)))
 		}
-		fmt.Println("  " + gold(fmt.Sprintf("[%d] Balancer  ", len(rows)+1)) + strings.Join(ids, " → ") + "      " + aqua(fmt.Sprintf("[%d] Custom order", len(rows)+2)))
+		fmt.Println("  " + gold(fmt.Sprintf("[%d] Balancer  ", len(rows)+1)) + strings.Join(ids, " â†’ ") + "      " + aqua(fmt.Sprintf("[%d] Custom order", len(rows)+2)))
 	}
 }
 func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
@@ -352,18 +366,9 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	}
 	defer unlock()
 	p.light = p.Split && lightRequested()
-	todo := plan(p.cloud(), "auto")
-	if p.cloud() && p.Base != 443 {
-		todo = []probe{{"cf-ws", false}}
-	}
-	if !p.cloud() && domainName != "" {
-		i := 0
-		for i < len(todo) && !todo[i].rev {
-			i++
-		}
-		todo = append(todo[:i:i], append([]probe{{"cf-ws", false}, {"cf-grpc", false}}, todo[i:]...)...)
-	}
+	todo := p.probes(domainName)
 	root, e := os.MkdirTemp("", "rv45-")
+
 	if e != nil {
 		return sample{}, false, e
 	}
@@ -437,4 +442,23 @@ func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool
 			return sample{Picks: group}, true, nil
 		}
 	}
+}
+
+func (p pair) probes(domainName string) []probe {
+	todo := plan(p.cloud(), "auto")
+
+	if p.cloud() && p.Base != 443 {
+		todo = []probe{{"cf-ws", false}}
+	}
+	if !p.cloud() && domainName != "" {
+		i := 0
+		for i < len(todo) && !todo[i].rev {
+			i++
+		}
+		todo = append(todo[:i:i], append([]probe{{"cf-ws", false}, {"cf-grpc", false}}, todo[i:]...)...)
+	}
+	if p.Split && p.IranCF != "" {
+		todo = append(todo, probe{"cf-ws", true}, probe{"cf-grpc", true})
+	}
+	return todo
 }

@@ -79,8 +79,15 @@ func liveTable(todo []probe, results map[probe]sample, current probe, step, tota
 	}
 	for _, m := range order {
 		title := label(m)
-		if v := results[probe{m, false}]; v.Edge > 0 {
-			title = cloudLabel(v)
+		if cloudMode(m) {
+			for _, rev := range []bool{false, true} {
+				if v := results[probe{m, rev}]; v.Edge > 0 {
+					title = fmt.Sprintf("%s:%d", label(m), v.Edge)
+				}
+			}
+			if results[probe{m, false}].Edge > 0 && results[probe{m, true}].Edge > 0 && results[probe{m, false}].Edge != results[probe{m, true}].Edge {
+				title = label(m)
+			}
 		}
 		fmt.Fprintf(&b, "  %-15s%s%s\n", title, cell(probe{m, false}), cell(probe{m, true}))
 	}

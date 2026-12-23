@@ -271,6 +271,11 @@ func dialDirect(ctx context.Context, args []string) error {
 		listeners = append(listeners, l)
 		defer closeOnCancel(ctx, l)()
 	}
+	if ctx.Value(dispatchKey{}) == nil && *bind == "0.0.0.0" {
+		root := filepath.Dir(*dir)
+		ctxFW := iranFirewall(ctx, root)
+		defer permitCustomers(ctxFW, root, listeners)()
+	}
 	customerList := formatMappings(mappings)
 	if *control != "" {
 		l, e := speedListener(ctx, *control)

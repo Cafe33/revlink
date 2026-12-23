@@ -102,7 +102,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.8")
+		fmt.Println("RevLink v4.5.9")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -336,6 +336,9 @@ func portal(ctx context.Context, args []string) error {
 	perIP := fs.Int("per-ip", 0, "optional simultaneous streams per client IP, 0 disables")
 	streamIdle := fs.Duration("stream-idle", 2*time.Minute, "close streams with no payload in either direction; 0 disables")
 	queue := fs.Int("queue", 64, "maximum ready Bridge sockets")
+	fwPeer := fs.String("fw-peer", "", "managed reverse peer")
+	fwPin := fs.String("fw-pin", "", "native link identifier")
+	cfOrigin := fs.String("cf-origin", "", "Iran proxied hostname")
 	realName := fs.String("reality-sni", "", "required for REALITY listener")
 	transport := transportFlag(fs)
 	if err := fs.Parse(args); err != nil {
@@ -367,11 +370,37 @@ func portal(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if cloudMode(*transport) && *cfOrigin != "" {
+		next, closeOrigin, e := startReverseOrigin(ctx, *transport, *addr, *cfOrigin, *dir, *probeOnly)
+		if e != nil {
+			return e
+		}
+		defer closeOrigin()
+		ctx = next
+	}
 	link, err := listenTransport(ctx, *transport, *addr, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}, *realName, token)
 	if err != nil {
 		return err
 	}
 	defer link.Close()
+	root := filepath.Dir(*dir)
+	if !*probeOnly && ctx.Value(dispatchKey{}) == nil {
+		ctx = iranFirewall(ctx, root)
+	}
+	if *fwPeer != "" && !cloudMode(*transport) {
+		if !publicIran(*fwPeer) {
+			return errors.New("invalid reverse firewall peer")
+		}
+		_, rawPort, e := net.SplitHostPort(*addr)
+		if e != nil {
+			return e
+		}
+		port, e := strconv.Atoi(rawPort)
+		if e != nil {
+			return e
+		}
+		defer permitLink(ctx, *fwPeer, port, *transport, *fwPin, true)()
+	}
 	type inbound struct {
 		listener net.Listener
 		port     uint16
@@ -400,6 +429,13 @@ func portal(ctx context.Context, args []string) error {
 			}
 			listeners = append(listeners, inbound{listener: listener, port: uint16(pair.target)})
 		}
+	}
+	if !*probeOnly && multi && *bind == "0.0.0.0" && ctx.Value(dispatchKey{}) == nil {
+		var pub []net.Listener
+		for _, x := range listeners {
+			pub = append(pub, x.listener)
+		}
+		defer permitCustomers(ctx, root, pub)()
 	}
 	if *control != "" && multi {
 		l, e := speedListener(ctx, *control)
@@ -738,6 +774,9 @@ func bridge(ctx context.Context, args []string) error {
 			backoff := 300 * time.Millisecond
 			for waitForDemand(ctx, worker, &goal) {
 				err := bridgeOnce(ctx, *peer, *target, allowed, token, dialer, &authenticated, &readyCount, active, &opened, &full, &failures, *streamIdle, &idleClosed)
+				if err != nil && !authenticated.Load() && reportReverseReady(ctx, err) {
+					return
+				}
 				if err == nil {
 					backoff = 300 * time.Millisecond
 					continue
@@ -799,6 +838,7 @@ func bridgeOnce(ctx context.Context, peer, target string, allowed map[uint16]boo
 		return errors.New("Portal authentication or port mode mismatch")
 	}
 	if authenticated.CompareAndSwap(false, true) {
+		reportReverseReady(ctx, nil)
 		log.Print("Authenticated Portal TLS link")
 	}
 	idleStarted := time.Now()

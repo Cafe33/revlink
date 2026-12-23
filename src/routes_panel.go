@@ -144,7 +144,7 @@ func swapRoute(old string, boot bool, ctl func(...string) error, start func(*str
 	return errors.Join(e, ctl("start", old))
 }
 func (m *menuReader) demoRetest(x *panelRow, instant ...bool) error {
-	todo := append(plan(false, "auto"), probe{"cf-ws", false}, probe{"cf-grpc", false})
+	todo := append(plan(false, "auto"), probe{"cf-ws", false}, probe{"cf-grpc", false}, probe{"cf-ws", true}, probe{"cf-grpc", true})
 	n := 0
 	quick := len(instant) > 0 && instant[0]
 	test := func(v probe, prev *sample) (sample, error) {

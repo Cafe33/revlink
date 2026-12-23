@@ -53,7 +53,7 @@ func freshBase() (int, error) {
 }
 func showCode(p pair) {
 	if p.Split {
-		fmt.Printf("Kharej %s | Iran %s | Pair TCP %d | peer-only host firewall on Kharej (see journal)\n  Protocol     Direct   Reverse\n%s\n", p.IP, p.Iran, p.Base, p.portSummary())
+		fmt.Printf("Kharej %s | Iran %s | Pair TCP %d | automatic host firewall on both sides (see journal)\n  Protocol     Direct   Reverse\n%s\n", p.IP, p.Iran, p.Base, p.portSummary())
 		fmt.Println("Check provider ACLs and Iran inbound ports. ICMP + TLS needs root or CAP_NET_RAW and peer ICMP echo. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
 		fmt.Println(p.encode())
 		return
@@ -81,13 +81,27 @@ func (m *menuReader) createUnified() error {
 		}
 		addr, name, err := iranAddress(context.Background(), ip, net.DefaultResolver.LookupIP)
 		if err == nil {
-			return createNamed(false, addr, name)
+			for {
+				raw, e := m.read("  Iran Cloudflare hostname (optional, Enter to skip): ")
+				if e != nil {
+					return e
+				}
+				cf, err := normalizeSNI(raw)
+				if err != nil || cf != "" && cf == name {
+					fmt.Println("  Use a separate proxied hostname, e.g. ir.example.com")
+					continue
+				}
+				return createWithIranCF(false, addr, name, cf)
+			}
 		}
 		fmt.Println("  ", err)
 	}
 }
 func createFor(cf bool, iran string) error { return createNamed(cf, iran, "") }
 func createNamed(cf bool, iran, name string, origin ...int) error {
+	return createWithIranCF(cf, iran, name, "", origin...)
+}
+func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
 	host, e := localRoute()
 	if e != nil {
 		return e
@@ -143,12 +157,13 @@ func createNamed(cf bool, iran, name string, origin ...int) error {
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", ""}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", ""}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
 		}
 		p.Iran = iran
+		p.IranCF = iranCF
 		p.Split = true
 	}
 	if name != "" {
@@ -236,7 +251,7 @@ func (m *menuReader) joinWith(old *record) error {
 	}
 	name := ""
 	for {
-		raw, err := m.read("  Cloudflare domain (Enter to skip for RV45): ")
+		raw, err := m.read("  Kharej Cloudflare domain (Enter to skip for RV45): ")
 		if err != nil {
 			return err
 		}
@@ -266,6 +281,7 @@ func (m *menuReader) joinWith(old *record) error {
 	if old != nil {
 		return m.applyRoute(*old, p, chosen)
 	}
+	fmt.Println("  Selected Iran customer TCP ports will allow public IPv4. Only enter public services.")
 	prompt := "Customer TCP ports (6009,6010,443): "
 	if p.cloud() {
 		prompt = fmt.Sprintf("Customer TCP ports (port %d reserved): ", p.Base)
@@ -329,7 +345,7 @@ func attach(p pair, s selection, name string, created ...*string) error {
 		peer = net.JoinHostPort(name, strconv.Itoa(s.Edge))
 	}
 	if s.Reverse {
-		peer = p.reverseAddr(s.Mode)
+		peer = reverseEndpoint(p, s.Mode, s.Edge)
 	}
 	r, e := newRecord("bridge", peer)
 	if e != nil {
@@ -375,9 +391,19 @@ func attach(p pair, s selection, name string, created ...*string) error {
 	}
 	if s.Reverse {
 		args = []string{"portal", "--dir", keys, "--link", peer, "--ports", formatPorts(s.Ports), "--bind", "0.0.0.0", "--transport", s.Mode, "--control", filepath.Join(root, "speed.sock")}
+		if cloudMode(s.Mode) {
+			args = append(args, "--cf-origin", name)
+		}
 		if s.Mode == "reality" {
 			args = append(args, "--reality-sni", name)
 		}
+	}
+	if s.Reverse && !cloudMode(s.Mode) && p.Split {
+		args = append(args, "--fw-peer", p.IP, "--fw-pin", p.Pin)
+	}
+	if e = markPublicPorts(root, s.Ports); e != nil {
+		removeCreatedFiles(r.Name)
+		return e
 	}
 	if nativeLink(s.Mode) {
 		file := filepath.Join(root, "entry.json")
