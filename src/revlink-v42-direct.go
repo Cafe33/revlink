@@ -139,7 +139,7 @@ func servePrepared(ctx context.Context, args []string, ready chan<- struct{}) er
 				speedTarget(c, *transport)
 				return
 			}
-			if *probeOnly || !allowed[targetPort] {
+			if *probeOnly || !portAllowed(ctx, allowed, targetPort) {
 				_ = putByte(c, targetFailed)
 				return
 			}
@@ -184,6 +184,13 @@ func dialDirect(ctx context.Context, args []string) error {
 	}
 	if *max < 1 || *max > 1024 {
 		return errors.New("max must be 1..1024")
+	}
+	root := filepath.Dir(*dir)
+	editable := managedIran(root) && ctx.Value(dispatchKey{}) == nil && *bind == "0.0.0.0" && *mappingArg == ""
+	if editable {
+		if v, e := currentPorts(root); e == nil {
+			*rawPorts = formatPorts(v)
+		}
 	}
 	ports, err := parsePorts(*rawPorts)
 	if err != nil {
@@ -271,7 +278,8 @@ func dialDirect(ctx context.Context, args []string) error {
 		listeners = append(listeners, l)
 		defer closeOnCancel(ctx, l)()
 	}
-	if ctx.Value(dispatchKey{}) == nil && *bind == "0.0.0.0" {
+	pub := listeners
+	if !editable && ctx.Value(dispatchKey{}) == nil && *bind == "0.0.0.0" {
 		root := filepath.Dir(*dir)
 		ctxFW := iranFirewall(ctx, root)
 		defer permitCustomers(ctxFW, root, listeners)()
@@ -295,12 +303,14 @@ func dialDirect(ctx context.Context, args []string) error {
 		log.Printf("Direct client active=%d ready=%d warm_hits=%d cold=%d served=%d failed=%d rejected=%d",
 			len(slots), len(ready), warmHits.Load(), cold.Load(), served.Load(), failed.Load(), rejected.Load())
 	})
-	for i, l := range listeners {
-		go func(l net.Listener, port int) {
+	start := func(l net.Listener, target int) {
+		go func() {
 			for {
 				customer, e := l.Accept()
 				if e != nil {
-					errs <- e
+					if !errors.Is(e, net.ErrClosed) {
+						errs <- e
+					}
 					return
 				}
 				select {
@@ -313,6 +323,10 @@ func dialDirect(ctx context.Context, args []string) error {
 				go func() {
 					defer func() { customer.Close(); <-slots }()
 					defer closeOnCancel(ctx, customer)()
+					port := target
+					if a, ok := customer.(*attempt45); ok && a.port > 0 {
+						port = a.port
+					}
 					if obsolete(customer) {
 						return
 					}
@@ -381,7 +395,13 @@ func dialDirect(ctx context.Context, args []string) error {
 					relay(ctx, customer, remote, 2*time.Minute, &toCustomer, &toRemote)
 				}()
 			}
-		}(l, mappings[i].target)
+		}()
+	}
+	for i, l := range listeners {
+		start(l, mappings[i].target)
+	}
+	if editable {
+		defer watchPorts(iranFirewall(ctx, root), root, pub, start)()
 	}
 	select {
 	case <-ctx.Done():

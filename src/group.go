@@ -106,6 +106,7 @@ func (p pair) launchGroup(ctx context.Context, s selection, root, host string) (
 
 // A connection belongs to exactly one path. No application bytes are read before claim.
 type attempt45 struct {
+	port int
 	net.Conn
 	state   atomic.Int32
 	signal  chan bool
@@ -163,6 +164,18 @@ func groupEntry(ctx context.Context, root string) error {
 	if e := json.Unmarshal([]byte(readText(filepath.Join(root, "routes.json"))), &g); e != nil {
 		return e
 	}
+	if managedIran(root) {
+		if v, e := currentPorts(root); e == nil {
+			g.Ports = v
+			for _, x := range g.Entries {
+				for j, arg := range x.Args {
+					if arg == "--ports" && j+1 < len(x.Args) {
+						x.Args[j+1] = formatPorts(v)
+					}
+				}
+			}
+		}
+	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	for _, x := range g.Entries {
@@ -185,7 +198,7 @@ func groupEntry(ctx context.Context, root string) error {
 		ls = append(ls, l)
 	}
 	ctx = iranFirewall(ctx, root)
-	defer permitCustomers(ctx, root, ls)()
+	pub := ls
 	sock, e := localControl(filepath.Join(root, "speed.sock"))
 	if e != nil {
 		return e
@@ -231,19 +244,21 @@ func groupEntry(ctx context.Context, root string) error {
 	slots := make(chan struct{}, 1024)
 	var dropped atomic.Uint64
 	go pulse(ctx, func() { log.Printf("Health balancer pending=%d rejected=%d", len(slots), dropped.Load()) })
-	for i, l := range ls {
+	start := func(l net.Listener, port int) {
 		go func() {
 			for {
 				c, e := l.Accept()
 				if e != nil {
-					errc <- e
+					if !errors.Is(e, net.ErrClosed) {
+						errc <- e
+					}
 					return
 				}
 				select {
 				case slots <- struct{}{}:
 					go func() {
 						defer func() { <-slots }()
-						if !routeOne(ctx, c, ports[i], lanes) {
+						if !routeOne(ctx, c, port, lanes) {
 							c.Close()
 						}
 					}()
@@ -254,6 +269,10 @@ func groupEntry(ctx context.Context, root string) error {
 			}
 		}()
 	}
+	for i, l := range ls {
+		start(l, ports[i])
+	}
+	defer watchPorts(ctx, root, pub, start)()
 	select {
 	case <-ctx.Done():
 		return nil

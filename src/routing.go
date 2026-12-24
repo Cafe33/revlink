@@ -69,10 +69,20 @@ func obsolete(c net.Conn) bool {
 }
 func (l *lane) dispatch(ctx context.Context, c net.Conn, port int, until time.Time) (ok, targetErr bool) {
 	q := l.queues[port]
+	override := 0
+	if q == nil && port > 0 {
+		for n, x := range l.queues {
+			if n > 0 {
+				q = x
+				override = port
+				break
+			}
+		}
+	}
 	if q == nil || time.Until(until) <= 0 {
 		return false, false
 	}
-	a := &attempt45{Conn: c, signal: make(chan bool, 1), stop: make(chan struct{}), until: until}
+	a := &attempt45{port: override, Conn: c, signal: make(chan bool, 1), stop: make(chan struct{}), until: until}
 	defer close(a.stop)
 	select {
 	case q.in <- a:

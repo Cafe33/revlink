@@ -102,7 +102,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.14")
+		fmt.Println("RevLink v4.5.15")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -350,6 +350,12 @@ func portal(ctx context.Context, args []string) error {
 	if *max < 1 || *max > 1024 || *queue < 1 || *queue > 256 {
 		return errors.New("max must be 1..1024 and queue must be 1..256")
 	}
+	editable := managedIran(filepath.Dir(*dir)) && !*probeOnly && ctx.Value(dispatchKey{}) == nil && *bind == "0.0.0.0"
+	if editable {
+		if v, e := currentPorts(filepath.Dir(*dir)); e == nil {
+			*portArg = formatPorts(v)
+		}
+	}
 	mappings, err := parseMappings(*portArg)
 	if err != nil {
 		return err
@@ -430,12 +436,14 @@ func portal(ctx context.Context, args []string) error {
 			listeners = append(listeners, inbound{listener: listener, port: uint16(pair.target)})
 		}
 	}
+	var pub []net.Listener
 	if !*probeOnly && multi && *bind == "0.0.0.0" && ctx.Value(dispatchKey{}) == nil {
-		var pub []net.Listener
 		for _, x := range listeners {
 			pub = append(pub, x.listener)
 		}
-		defer permitCustomers(ctx, root, pub)()
+		if !editable {
+			defer permitCustomers(ctx, root, pub)()
+		}
 	}
 	if *control != "" && multi {
 		l, e := speedListener(ctx, *control)
@@ -579,7 +587,11 @@ func portal(ctx context.Context, args []string) error {
 						var writeErr error
 						if multi {
 							frame := [3]byte{openMultiStream}
-							binary.BigEndian.PutUint16(frame[1:], entry.port)
+							port := entry.port
+							if a, ok := c.(*attempt45); ok && a.port > 0 {
+								port = uint16(a.port)
+							}
+							binary.BigEndian.PutUint16(frame[1:], port)
 							_, writeErr = next.conn.Write(frame[:])
 						} else {
 							writeErr = putByte(next.conn, openStream)
@@ -618,8 +630,18 @@ func portal(ctx context.Context, args []string) error {
 		}
 	}
 	failures := make(chan error, len(listeners))
+	start := func(l net.Listener, n int) {
+		go func() {
+			if err := serve(inbound{l, uint16(n)}); !errors.Is(err, net.ErrClosed) {
+				failures <- err
+			}
+		}()
+	}
 	for _, entry := range listeners {
-		go func(entry inbound) { failures <- serve(entry) }(entry)
+		start(entry.listener, int(entry.port))
+	}
+	if editable && multi {
+		defer watchPorts(ctx, root, pub, start)()
 	}
 	select {
 	case <-ctx.Done():
@@ -872,7 +894,7 @@ func bridgeOnce(ctx context.Context, peer, target string, allowed map[uint16]boo
 			go func() { defer cancelClose(); speedTarget(c, dialer.mode) }()
 			return nil
 		}
-		if !allowed[port] {
+		if !portAllowed(ctx, allowed, port) {
 			failures.Add(1)
 			_ = putByte(c, targetFailed)
 			return fmt.Errorf("Portal requested unlisted local port %d", port)

@@ -57,6 +57,27 @@ func TestRetestSaved(t *testing.T) {
 	if p.call(selection{Mode: "pause"}) == nil {
 		t.Fatal("old code accepted")
 	}
+	added := 6001
+	for p.reserved(added) || added == s.Ports[0] {
+		added++
+	}
+	more := []int{s.Ports[0], added}
+	edit := selection{Mode: "port-edit", Ports: s.Ports, Session: formatPorts(more)}
+	if c.call(edit) == nil {
+		t.Fatal("unapproved target accepted")
+	}
+	if e = persist(filepath.Join(dir, "approved-ports.json"), []int{added}); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.call(edit); e != nil {
+		t.Fatal(e)
+	}
+	if e = c.call(edit); e != nil {
+		t.Fatal("retry", e)
+	}
+	if e = c.call(selection{Mode: "port-edit", Ports: more, Session: formatPorts(s.Ports)}); e != nil {
+		t.Fatal(e)
+	}
 	for i := range 2 {
 		q := c
 		if e = q.renewRoute(); e != nil {

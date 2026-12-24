@@ -273,6 +273,7 @@ func agent(ctx context.Context, args []string) error {
 	return startIranAgent(ctx, p, root, host)
 }
 func runAgent(ctx context.Context, p pair, root, host string) error {
+	ctx = context.WithValue(ctx, livePortsKey{}, &livePorts{})
 	state := filepath.Join(root, "selected.json")
 	if b, e := os.ReadFile(state); e == nil {
 		var s selection
@@ -351,7 +352,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			c.Close()
 			return
 		}
-		if maint != nil && !authorizedRenew(req.Select, p.renew, maint.config.Ports) {
+		if maint != nil && !authorizedRenew(selection{Renew: req.Select.Renew}, p.renew, nil) {
 			c.Close()
 			return
 		}
@@ -414,6 +415,11 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		}
 		in.c.SetDeadline(time.Now().Add(wait))
 		s := in.cmd
+		if s.Mode == "port-edit" && maint == nil {
+			json.NewEncoder(in.c).Encode(response{Error: "unpaired"})
+			in.c.Close()
+			continue
+		}
 		if ctx.Value(trialKey{}) == true && (len(s.Group) > 0 || s.Edge != 0 || len(s.Ports) != 0 || s.Mode != "pause" && !cloudMode(s.Mode) && !isKCP(s.Mode) && !isICMP(s.Mode) && s.Mode != "tcp") {
 			json.NewEncoder(in.c).Encode(response{Error: "benchmark only"})
 			in.c.Close()
@@ -442,6 +448,28 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		data := p
 		if maint != nil {
 			respond := func(a response) { json.NewEncoder(in.c).Encode(a); in.c.Close() }
+			if s.Mode == "port-edit" {
+				if active != nil || len(staged.Ports) > 0 {
+					respond(response{Error: "finish route retest first"})
+					continue
+				}
+				testBase = 0
+				idle = nil
+				if formatPorts(maint.config.Ports) == s.Session {
+					respond(response{Note: s.Session})
+					continue
+				}
+				if err := changeBackend(ctx, p, root, &maint.config, s); err != nil {
+					respond(response{Error: err.Error()})
+				} else {
+					respond(response{Note: formatPorts(maint.config.Ports)})
+				}
+				continue
+			}
+			if !authorizedRenew(s, p.renew, maint.config.Ports) {
+				respond(response{Error: "port mismatch"})
+				continue
+			}
 			if s.Mode == "retest" {
 				base, err := freshSplit()
 				if err != nil {

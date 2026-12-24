@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.14"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.15"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -185,7 +185,11 @@ func panelDetail(p panelRow) {
 		speed = "vSpeed test (Iran only)"
 	}
 	panelPair(speed, "eToggle boot")
-	panelPair("mMonitor", "pPort list")
+	if p.rec.Entry {
+		panelPair("mMonitor", "pManage ports")
+	} else {
+		panelPair("mMonitor", "pPort approvals")
+	}
 	if p.rec.Entry && p.state == "active" && (!p.rec.Reverse || p.rec.Wire == "balance") {
 		fmt.Println("  " + panelKey("a", "Check direct ports") + "                " + muted("TCP connect only"))
 	}
@@ -197,6 +201,7 @@ func panelDetail(p panelRow) {
 }
 func (m *menuReader) inspectPanel(r record) error {
 	for {
+		r = withCurrentPorts(r)
 		p := readPanelRow(r)
 		panelDetail(p)
 		k, e := m.read("  > ")
@@ -216,6 +221,7 @@ func (m *menuReader) inspectPanel(r record) error {
 			e = system("--no-pager", "status", unit)
 		case "p":
 			fmt.Println("  Ports  " + cleanPanel(p.ports))
+			e = m.editPorts(p.rec)
 		case "m":
 			e = m.liveHealth()
 			if e == nil {
