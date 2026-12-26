@@ -165,7 +165,11 @@ func (h *edgeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	deliver := func(c net.Conn) bool {
 		if control {
-			c = &namedEdge{c, name}
+			if ip, ok := r.Context().Value(edgeIPKey{}).(net.IP); ok {
+				c = edgeClient{c, ip}
+			} else {
+				c = &namedEdge{c, name}
+			}
 		}
 		return q.deliver(c)
 	}

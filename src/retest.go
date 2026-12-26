@@ -19,6 +19,7 @@ import (
 type savedRoute struct {
 	Code, Secret, Domain string
 	Callback             bool
+	ViaCF                bool
 }
 
 func (p pair) saveRoute(root string, s *selection) error {
@@ -37,7 +38,7 @@ func (p pair) saveRoute(root string, s *selection) error {
 	if p.ctrl > 0 {
 		p.Base = p.ctrl
 	}
-	return persist(filepath.Join(root, "retest.json"), savedRoute{p.encode(), p.renew, p.domainName, p.back})
+	return persist(filepath.Join(root, "retest.json"), savedRoute{p.encode(), p.renew, p.domainName, p.back, p.viaCF})
 }
 func storedRoute(root string) (pair, error) {
 	var v savedRoute
@@ -55,6 +56,10 @@ func storedRoute(root string) (pair, error) {
 	p.renew = v.Secret
 	p.domainName = v.Domain
 	p.back = v.Callback
+	p.viaCF = v.ViaCF
+	if p.viaCF && !p.validFallback() {
+		return pair{}, errors.New("invalid saved backup")
+	}
 	return p, nil
 }
 func validRenew(s string) bool {
@@ -64,7 +69,7 @@ func validRenew(s string) bool {
 func (p *pair) renewRoute() error {
 	var reply response
 	e := p.rpc(selection{Mode: "retest"}, &reply)
-	if e != nil && !p.back && p.Iran != "" {
+	if e != nil && !p.back && !p.viaCF && p.Iran != "" {
 		p.back = true
 		e = p.rpc(selection{Mode: "retest"}, &reply)
 	}

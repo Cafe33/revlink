@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
-	"errors"
+
 	"fmt"
 
 	"net"
@@ -79,18 +79,4 @@ func (p pair) receive(d tls.Dialer) (net.Conn, error) {
 		}
 		return c, nil
 	}
-}
-func (p *pair) begin() error {
-	init := selection{Mode: "pause"}
-	e := p.call(init)
-	if e == nil {
-		return nil
-	}
-	var op *net.OpError
-	if p.back || p.Iran == "" || !errors.As(e, &op) || op.Op != "dial" {
-		return e
-	}
-	fmt.Printf("  Direct TCP failed / %v\n  Waiting for Kharej -> Iran TCP %d\n", e, p.Base)
-	p.back = true
-	return p.call(init)
 }

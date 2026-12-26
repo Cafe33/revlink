@@ -43,6 +43,14 @@ func (p pair) launchEdge(ctx context.Context, s selection, root, host string) (*
 			return nil, errors.New("Cloudflare origin conflicts with customer port")
 		}
 	}
+	if h, ok := ctx.Value(fallbackKey{}).(*edgeHub); ok && s.Edge == h.control.port {
+		if !h.allowed(n) {
+			return nil, errors.New("origin hostname mismatch")
+		}
+		p.IP = n
+		p.Base = s.Edge
+		return p.runChosen(context.WithValue(ctx, cfKey{}, h), s, root, host)
+	}
 	ln, e := net.Listen("tcp4", "0.0.0.0:"+strconv.Itoa(s.Edge))
 	if e != nil {
 		return nil, e
@@ -448,6 +456,13 @@ func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool
 }
 
 func (p pair) probes(domainName string) []probe {
+	if p.viaCF {
+		todo := []probe{{"cf-ws", false}, {"cf-grpc", false}}
+		if p.IranCF != "" {
+			todo = append(todo, probe{"cf-ws", true}, probe{"cf-grpc", true})
+		}
+		return todo
+	}
 	todo := plan(p.cloud(), "auto")
 
 	if p.cloud() && p.Base != 443 {

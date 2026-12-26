@@ -36,6 +36,9 @@ type pair struct {
 	IranCF              string `json:",omitempty"`
 	Compact             bool   `json:",omitempty"`
 	lane                int
+	FallbackHost        string `json:",omitempty"`
+	FallbackPort        int    `json:",omitempty"`
+	viaCF               bool
 }
 type activeKey struct{}
 type selection struct {
@@ -89,6 +92,11 @@ func parseCode(s string, saved bool) (pair, error) {
 	if p.Compact != compact || p.Split != (compact || strings.HasPrefix(s, "RV45.")) || p.Split && !p.validSplit() {
 		return p, errors.New("invalid port layout")
 	}
+	if p.FallbackHost != "" || p.FallbackPort != 0 {
+		if !p.validFallback() {
+			return p, errors.New("invalid pairing origin")
+		}
+	}
 	if p.IranCF != "" {
 		n, err := domain(p.IranCF)
 		if err != nil || n != p.IranCF || !p.Split {
@@ -134,7 +142,10 @@ func (p pair) rpc(s selection, reply *response) error {
 	}
 	var c net.Conn
 	var e error
-	if p.back {
+	if p.viaCF {
+		edge := pair{IP: p.FallbackHost, Base: p.FallbackPort, Pin: p.Pin}
+		c, e = edge.controlDial()
+	} else if p.back {
 		c, e = p.receive(clientTLS(p.Pin, ""))
 	} else {
 		c, e = p.controlDial()
@@ -296,6 +307,15 @@ func agent(ctx context.Context, args []string) error {
 }
 func runAgent(ctx context.Context, p pair, root, host string) error {
 	ctx = context.WithValue(ctx, livePortsKey{}, &livePorts{})
+	if p.validFallback() {
+		next, closeOrigin, e := p.openFallback(ctx)
+		if e == nil {
+			ctx = next
+			defer closeOrigin()
+		} else {
+			log.Printf("Cloudflare pairing disabled: %v", e)
+		}
+	}
 	state := filepath.Join(root, "selected.json")
 	if b, e := os.ReadFile(state); e == nil {
 		var s selection
@@ -395,6 +415,26 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		var pending sync.WaitGroup
 		defer pending.Wait()
 		defer finish()
+		if h, ok := ctx.Value(fallbackKey{}).(*edgeHub); ok {
+			pending.Add(1)
+			go func() {
+				defer pending.Done()
+				for {
+					select {
+					case <-handshake.Done():
+						return
+					case raw := <-h.control.in:
+						select {
+						case slots <- struct{}{}:
+							pending.Add(1)
+							go func() { defer pending.Done(); defer func() { <-slots }(); handle(raw) }()
+						default:
+							raw.Close()
+						}
+					}
+				}
+			}()
+		}
 		if p.Iran != "" && !p.cloud() && (maint == nil || maint.config.Callback) {
 			pending.Add(1)
 			go func() { defer pending.Done(); p.offer(callbackCtx, handle) }()

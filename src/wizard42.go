@@ -97,7 +97,16 @@ func (m *menuReader) createUnified() error {
 					fmt.Println("  Use a separate proxied hostname, e.g. ir.example.com")
 					continue
 				}
-				return createWithIranCF(false, addr, name, cf)
+				rawHost, e := m.read("  Kharej Cloudflare hostname for backup pairing (optional): ")
+				if e != nil {
+					return e
+				}
+				kh, e := normalizeSNI(rawHost)
+				if e != nil || kh != "" && kh == cf {
+					fmt.Println("  Use a separate proxied Kharej hostname")
+					continue
+				}
+				return createBackup(false, addr, name, cf, kh)
 			}
 		}
 		fmt.Println("  ", err)
@@ -108,6 +117,9 @@ func createNamed(cf bool, iran, name string, origin ...int) error {
 	return createWithIranCF(cf, iran, name, "", origin...)
 }
 func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
+	return createBackup(cf, iran, name, iranCF, "", origin...)
+}
+func createBackup(cf bool, iran, name, iranCF, kh string, origin ...int) error {
 	host, e := localRoute()
 	if e != nil {
 		return e
@@ -163,7 +175,7 @@ func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0, "", 0, false}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
@@ -172,6 +184,21 @@ func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
 		p.IranCF = iranCF
 		p.Split = true
 		p.Compact = true
+		if kh != "" {
+			p.FallbackHost = kh
+			for _, port := range edgePorts {
+				l, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
+				if err == nil {
+					l.Close()
+					p.FallbackPort = port
+					break
+				}
+			}
+			if p.FallbackPort == 0 {
+				return errors.New("no available Cloudflare HTTPS port on Kharej")
+			}
+			fmt.Printf("  Backup pairing %s:%d\n", kh, p.FallbackPort)
+		}
 	}
 	if name != "" {
 		if e = os.WriteFile(filepath.Join(folder, "iran-host"), []byte(name), 0600); e != nil {
@@ -239,7 +266,7 @@ func printRow(s sample) {
 func pretty(s sample) string           { return direction(s.Reverse) + " / " + cloudLabel(s) }
 func (m *menuReader) joinAgent() error { return m.joinWith(nil) }
 func (m *menuReader) joinWith(old *record) error {
-	input, e := m.read("Private RV45 / RV42 code: ")
+	input, e := m.read("Private RV46 / RV45 / RV42 code: ")
 	if e != nil {
 		return e
 	}
@@ -247,8 +274,8 @@ func (m *menuReader) joinWith(old *record) error {
 	if e != nil {
 		return e
 	}
-	name := ""
-	for {
+	name := p.FallbackHost
+	for name == "" {
 		raw, err := m.read("  Kharej Cloudflare domain (Enter to skip for RV45): ")
 		if err != nil {
 			return err
