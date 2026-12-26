@@ -328,11 +328,10 @@ func draw45(rows, rank, group []sample, light bool) {
 	colors := []string{"1;96", "1;95", "1;93"}
 	titles := []string{"DIRECT", "REVERSE", "CLOUDFLARE"}
 	top := map[int]int{}
-	var picks []string
+
 	for j, x := range rank[:min(3, len(rank))] {
 		id := id45(rows, x)
 		top[id] = j + 1
-		picks = append(picks, fmt.Sprintf("%02d %s", id, routeLabel45(x)))
 	}
 	prev := -1
 	for i, r := range rows {
@@ -353,22 +352,7 @@ func draw45(rows, rank, group []sample, light bool) {
 		}
 		fmt.Println("  " + v + flag)
 	}
-	line()
-	if len(picks) > 0 {
-		fmt.Println("  " + lime("BEST  "+picks[0]) + gold(func() string {
-			if len(picks) < 2 {
-				return ""
-			}
-			return "    #2  " + strings.Join(picks[1:], "    #3  ")
-		}()))
-	}
-	if len(group) >= 2 {
-		ids := []string{}
-		for _, x := range group {
-			ids = append(ids, fmt.Sprintf("%02d", id45(rows, x)))
-		}
-		fmt.Println("  " + gold(fmt.Sprintf("[%d] Balancer  ", len(rows)+1)) + strings.Join(ids, " â†’ ") + "      " + aqua(fmt.Sprintf("[%d] Custom order", len(rows)+2)))
-	}
+	routeFooter(rows, rank, group)
 }
 func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	unlock, err := testLock()
@@ -420,7 +404,7 @@ func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool
 	rows = grouped45(rank)
 	for {
 		draw45(rows, rank, group, light)
-		raw, e := m.read("  Route ID   /   [D] Details   /   [0] Back    > ")
+		raw, e := m.read("  Route ID          > ")
 		if e != nil || raw == "0" {
 			return sample{}, false, e
 		}

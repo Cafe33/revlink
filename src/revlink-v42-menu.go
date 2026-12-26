@@ -27,8 +27,9 @@ const unitRoot = "/etc/systemd/system"
 var unitID = regexp.MustCompile("^revlink-v42-(portal|bridge)-[a-f0-9]{12}$")
 
 type menuReader struct {
-	input *bufio.Scanner
-	eof   bool
+	input    *bufio.Scanner
+	eof      bool
+	finished bool
 }
 type record struct {
 	Reverse        bool
@@ -106,7 +107,7 @@ func runMenu() error {
 }
 func classicMenu(m *menuReader) error {
 	for {
-		action, err := m.choice("RevLink v4.5.17 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
+		action, err := m.choice("RevLink v4.5.18 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -171,6 +172,10 @@ func classicMenu(m *menuReader) error {
 		case 7:
 			return nil
 		}
+		if m.finished {
+			m.finished = false
+			continue
+		}
 		if m.eof {
 			return nil
 		}
@@ -217,7 +222,7 @@ func installUnit(item record, args []string) error {
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.5.17 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+	body := "[Unit]\nDescription=RevLink v4.5.18 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
 		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if len(args) > 0 && (item.Role == "portal" && args[0] == "agent" || item.Role == "bridge" && item.Entry) {
@@ -241,11 +246,7 @@ func installUnit(item record, args []string) error {
 		return err
 	}
 	if err = system("daemon-reload"); err == nil {
-		if strings.HasPrefix(item.Endpoint, "Cloudflare:") {
-			err = system("--quiet", "enable", "--now", name)
-		} else {
-			err = system("enable", "--now", name)
-		}
+		err = system("--quiet", "enable", "--now", name)
 	}
 	if err == nil {
 		time.Sleep(650 * time.Millisecond)
@@ -257,11 +258,7 @@ func installUnit(item record, args []string) error {
 		fmt.Println("Inspect logs with: journalctl -u " + name + " -n 25 --no-pager")
 		return fmt.Errorf("service start failed; use menu option 5 to remove this managed entry: %w", err)
 	}
-	if strings.HasPrefix(item.Endpoint, "Cloudflare:") {
-		return nil
-	}
-	fmt.Println("Started:", name)
-	fmt.Println("Logs: journalctl -fu " + name)
+
 	return nil
 }
 

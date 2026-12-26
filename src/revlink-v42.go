@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.17")
+		fmt.Println("RevLink v4.5.18")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":

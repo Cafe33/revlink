@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.17"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.18"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -356,6 +356,10 @@ func (m *menuReader) dashboard() error {
 			} else {
 				e = errors.New("choose a tunnel number or a listed key")
 			}
+		}
+		if m.finished {
+			m.finished = false
+			continue
 		}
 		if m.eof {
 			return nil

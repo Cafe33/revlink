@@ -53,9 +53,7 @@ func freshBase() (int, error) {
 }
 func showCode(p pair) {
 	if p.Split && p.Compact {
-		fmt.Printf("Kharej %s | Iran %s | 5 tunnel ports %d-%d | automatic host firewall on both sides (see journal)\n%s\n", p.IP, p.Iran, p.Base, p.Base+compactSpan-1, p.portSummary())
-		fmt.Println("Check provider ACLs and Iran inbound ports. ICMP + TLS needs root or CAP_NET_RAW and peer ICMP echo. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
-		fmt.Println(p.encode())
+		pairCard(p)
 		return
 	}
 	if p.Split {
@@ -80,15 +78,17 @@ func showCode(p pair) {
 func createAgent() error           { return createAgentFor(false) }
 func createAgentFor(cf bool) error { return createFor(cf, "") }
 func (m *menuReader) createUnified() error {
+	layoutTitle("NEW TUNNEL", "Kharej")
+	fmt.Println(muted("  Hostnames only, no scheme or path. Enter skips optional fields."))
 	for {
-		ip, e := m.read("  Iran public IPv4 or DNS name: ")
+		ip, e := m.read("  Iran IPv4 or DNS           > ")
 		if e != nil {
 			return e
 		}
 		addr, name, err := iranAddress(context.Background(), ip, net.DefaultResolver.LookupIP)
 		if err == nil {
 			for {
-				raw, e := m.read("  Iran Cloudflare hostname (optional, Enter to skip): ")
+				raw, e := m.read("  Iran CF     (optional)     > ")
 				if e != nil {
 					return e
 				}
@@ -97,7 +97,7 @@ func (m *menuReader) createUnified() error {
 					fmt.Println("  Use a separate proxied hostname, e.g. ir.example.com")
 					continue
 				}
-				rawHost, e := m.read("  Kharej Cloudflare hostname for backup pairing (optional): ")
+				rawHost, e := m.read("  Kharej CF   (backup)       > ")
 				if e != nil {
 					return e
 				}
@@ -106,7 +106,7 @@ func (m *menuReader) createUnified() error {
 					fmt.Println("  Use a separate proxied Kharej hostname")
 					continue
 				}
-				return createBackup(false, addr, name, cf, kh)
+				return m.createBackup(false, addr, name, cf, kh)
 			}
 		}
 		fmt.Println("  ", err)
@@ -117,9 +117,9 @@ func createNamed(cf bool, iran, name string, origin ...int) error {
 	return createWithIranCF(cf, iran, name, "", origin...)
 }
 func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
-	return createBackup(cf, iran, name, iranCF, "", origin...)
+	return (*menuReader)(nil).createBackup(cf, iran, name, iranCF, "", origin...)
 }
-func createBackup(cf bool, iran, name, iranCF, kh string, origin ...int) error {
+func (m *menuReader) createBackup(cf bool, iran, name, iranCF, kh string, origin ...int) error {
 	host, e := localRoute()
 	if e != nil {
 		return e
@@ -217,6 +217,9 @@ func createBackup(cf bool, iran, name, iranCF, kh string, origin ...int) error {
 		return e
 	}
 	showCode(p)
+	if m != nil {
+		return m.finish18(item.Name + ".service")
+	}
 	return nil
 }
 func displayState(r record) record {
@@ -266,7 +269,8 @@ func printRow(s sample) {
 func pretty(s sample) string           { return direction(s.Reverse) + " / " + cloudLabel(s) }
 func (m *menuReader) joinAgent() error { return m.joinWith(nil) }
 func (m *menuReader) joinWith(old *record) error {
-	input, e := m.read("Private RV46 / RV45 / RV42 code: ")
+	layoutTitle("NEW TUNNEL", "Iran")
+	input, e := m.read("  Private RV46 / RV45 / RV42 code: ")
 	if e != nil {
 		return e
 	}
@@ -306,8 +310,8 @@ func (m *menuReader) joinWith(old *record) error {
 	if old != nil {
 		return m.applyRoute(*old, p, chosen)
 	}
-	fmt.Println("  Selected Iran customer TCP ports will allow public IPv4. Only enter public services.")
-	prompt := "Customer TCP ports (6009,6010,443): "
+	customerCard(chosen)
+	prompt := "  Ports             " + aqua("> ")
 	if p.cloud() {
 		prompt = fmt.Sprintf("Customer TCP ports (port %d reserved): ", p.Base)
 	}
@@ -339,10 +343,17 @@ func (m *menuReader) joinWith(old *record) error {
 		if !ok {
 			continue
 		}
+		var unit string
 		if len(chosen.Picks) > 0 {
-			return installGroup(p, chosen.Picks, ports)
+			e = installGroup(p, chosen.Picks, ports, &unit)
+		} else {
+			e = attach(p, selection{Mode: chosen.Mode, SNI: chosen.Name, Edge: chosen.Edge, Ports: ports, Reverse: chosen.Reverse}, chosen.Name, &unit)
 		}
-		return attach(p, selection{Mode: chosen.Mode, SNI: chosen.Name, Edge: chosen.Edge, Ports: ports, Reverse: chosen.Reverse}, chosen.Name)
+		if e != nil {
+			return e
+		}
+		connectedCard(p, chosen, ports, serviceStatus(unit))
+		return m.finish18(unit)
 	}
 }
 func cloudPortConflict(s sample, port int) bool {
@@ -460,6 +471,6 @@ func attach(p pair, s selection, name string, created ...*string) error {
 	if testErr != nil {
 		return fmt.Errorf("services installed but final RTT check failed: %w", testErr)
 	}
-	fmt.Printf("Connected %s | public TCP %s | link %s. Restrict admin ports by firewall.\n", r.Transport, formatPorts(s.Ports), peer)
+
 	return nil
 }

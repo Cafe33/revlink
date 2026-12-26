@@ -380,7 +380,7 @@ func installGroup(p pair, rows []sample, ports []int, created ...*string) error 
 	for range 4 {
 		time.Sleep(300 * time.Millisecond)
 		if _, e = socketMeasure(filepath.Join(root, "speed.sock"), "balance", 0); e == nil {
-			fmt.Println(lime("  Balancer ready"))
+
 			return nil
 		}
 	}

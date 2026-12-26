@@ -33,7 +33,7 @@ func orderedPicks(rows []sample, raw string) ([]sample, error) {
 func (m *menuReader) customOrder(rows []sample) ([]sample, error) {
 edit:
 	for {
-		fmt.Println(aqua("  CUSTOM ORDER") + "   Primary → Backup 1 → Backup 2 (optional)")
+		fmt.Println(aqua("  CUSTOM ORDER") + "   Primary > Backup 1 > Backup 2 (optional)")
 		raw, e := m.read("  IDs e.g. 4,1,7   /   0 back   > ")
 		if e != nil || raw == "0" || raw == "" {
 			return nil, e
