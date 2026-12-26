@@ -5,7 +5,6 @@ import (
 	"errors"
 	"net"
 	"net/http"
-	"os"
 	"path/filepath"
 	"strconv"
 	"time"
@@ -37,31 +36,11 @@ func startReverseOrigin(ctx context.Context, mode, addr, name, keys string, prob
 		return nil, nil, errors.New("invalid Iran HTTPS origin")
 	}
 	pn, _ := strconv.Atoi(port)
-	ln, e := net.Listen("tcp4", addr)
+	token, e := loadToken(filepath.Join(keys, "token"))
 	if e != nil {
 		return nil, nil, e
 	}
-	if ctx.Value(fwKey{}) == nil {
-		root := filepath.Dir(keys)
-		if probe {
-			rec, e := newRecord("bridge", "")
-			if e != nil {
-				ln.Close()
-				return nil, nil, e
-			}
-			root = filepath.Join(root, rec.Name)
-			if e = os.Mkdir(root, 0700); e != nil {
-				ln.Close()
-				return nil, nil, e
-			}
-		}
-		if unitID.MatchString(filepath.Base(root)) {
-			ctx = withFirewall(ctx, root)
-		}
-	}
-	release := permitCloud(ctx, pn)
-	next, closeServer := serveReverseOrigin(ctx, n, pn, edgeOnly{ln})
-	return next, func() { closeServer(); release() }, nil
+	return joinShared(ctx, pn, n, mode, sharedID(token))
 }
 
 func serveReverseOrigin(ctx context.Context, n string, port int, ln net.Listener) (context.Context, func()) {

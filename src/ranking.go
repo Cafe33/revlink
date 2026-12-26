@@ -20,10 +20,7 @@ import (
 var edgePorts = []int{443, 8443, 2053, 2083, 2087, 2096}
 
 func allowedEdge(mode, port string) bool {
-	if mode == "cf-grpc" {
-		return port == "443"
-	}
-	if mode != "cf-ws" {
+	if !cloudMode(mode) {
 		return false
 	}
 	for _, v := range edgePorts {
@@ -127,7 +124,7 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		return s, e
 	}
 	if cloudMode(v.m) && v.rev {
-		return bestCloud(v.m, prior, func(port int) (sample, error) {
+		return scanCloud(v.m, prior, true, func(port int) (sample, error) {
 			r, e := p.reverseTest(context.Background(), v.m, p.IranCF, root, p.ticks(20), port)
 			r.Name = p.IranCF
 			return r, e
@@ -234,14 +231,20 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	return final, notes
 }
 func bestCloud(mode string, prior *sample, try func(int) (sample, error)) (sample, error) {
+	return scanCloud(mode, prior, false, try)
+}
+func scanCloud(mode string, prior *sample, reverse bool, try func(int) (sample, error)) (sample, error) {
 	var best sample
 	var faults []error
 	for _, port := range edgePorts {
+		if !reverse && mode == "cf-grpc" && port != 443 {
+			continue
+		}
 		if !allowedEdge(mode, strconv.Itoa(port)) || prior != nil && port != prior.Edge {
 			continue
 		}
 		r, err := try(port)
-		if deniedEdge(err) {
+		if !reverse && deniedEdge(err) {
 			return sample{}, fmt.Errorf("%d: %w", port, err)
 		}
 		if err == nil && r.score() > 0 {

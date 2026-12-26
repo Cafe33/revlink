@@ -40,10 +40,28 @@ func (p pair) slot(i int) pair {
 	if !p.Split {
 		p.Base += 4 * i
 	}
+	if p.Split && p.Compact {
+		p.lane = i
+	}
 	return p
 }
+
+// compactGroupOK rejects member sets whose UDP ports would overlap in a
+// five-port block (UDP-hop uses Base+2..Base+4).
+func compactGroupOK(rows []sample) bool {
+	hop, kcp := false, 0
+	for _, x := range rows {
+		if x.Mode == "udp-hop" {
+			hop = true
+		}
+		if isKCP(x.Mode) {
+			kcp++
+		}
+	}
+	return !hop || kcp == 1
+}
 func (p pair) launchGroup(ctx context.Context, s selection, root, host string) (*live, error) {
-	if s.Mode != "balance" || len(s.Ports) == 0 || len(s.Group) < 2 || len(s.Group) > 3 || p.Iran == "" || p.Base > 65523 {
+	if s.Mode != "balance" || len(s.Ports) == 0 || len(s.Group) < 2 || len(s.Group) > 3 || p.Iran == "" || !p.Compact && p.Base > 65523 {
 		return nil, errors.New("bad group")
 	}
 	if _, e := portList(s.Ports); e != nil {
@@ -281,6 +299,9 @@ func groupEntry(ctx context.Context, root string) error {
 	}
 }
 func installGroup(p pair, rows []sample, ports []int, created ...*string) error {
+	if p.Compact && !compactGroupOK(rows) {
+		return errors.New("UDP-hop cannot share a 5-port balancer with another UDP route")
+	}
 	r, e := newRecord("bridge", p.addr("tcp"))
 	if e != nil {
 		return e

@@ -70,6 +70,9 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 	cfg = cfg.Clone()
 	cfg.DynamicRecordSizingDisabled = !cloudMode(mode)
 	if cloudMode(mode) {
+		if l, ok := parent.Value(sharedKey{}).(net.Listener); ok {
+			return tls.NewListener(l, cfg), nil
+		}
 		h, ok := parent.Value(cfKey{}).(*edgeHub)
 		if !ok {
 			return nil, errors.New("Cloudflare origin required")
@@ -135,6 +138,7 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 }
 
 type linkDialer struct {
+	routeID     string
 	pick        edgeChoice
 	preferred   []string
 	edgeStart   atomic.Uint32
@@ -178,6 +182,9 @@ func newLinkDialer(ctx context.Context, mode, peer string, t tls.Dialer, token [
 		h, port, e := net.SplitHostPort(peer)
 		if e != nil || !allowedEdge(mode, port) {
 			return nil, errors.New("invalid Cloudflare port for transport")
+		}
+		if _, ok := ctx.Value(bridgeContextKey{}).(bridgeConfig); ok {
+			d.routeID = sharedID(token)
 		}
 		d.edgePort = port
 		d.edgeHost, e = domain(h)

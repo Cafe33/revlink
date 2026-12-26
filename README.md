@@ -1,4 +1,10 @@
-# RevLink 4.5.15 | Linux
+# RevLink 4.5.16 | Linux
+
+## Shared reverse Cloudflare origin
+
+Upgrade all Kharej hosts first, then Iran. Use the same proxied Iran hostname for each pairing and unique customer ports on Iran (for example 6001, 5050, 6036). Each pairing must have its own keys. Both reverse transports test 443, 8443, 2053, 2083, 2087 and 2096. The best successful transfer for each transport enters ranking. Cloudflare documents gRPC on 443 only. Other ports may fail depending on provider support and zone rules.
+
+One temporary systemd service per occupied origin port (revlink-cf-2087.service for example) shares the HTTPS listener, Cloudflare ingress rules and hostname checks. Each tunnel retains its own inner TLS authentication. A non-secret route identifier in X-Revlink-Route selects the local Unix socket. Preserve this header through proxies. Older clients without it work only when their hostname and protocol identify one route. The helper exits about 10-15 seconds after the last route disconnects. Unrelated listeners are never stopped. Check provider ACLs and use journalctl -u revlink-cf-2087 if a probe fails.
 
 ## One installer for both roles
 
@@ -24,7 +30,7 @@ Use this command even if you previously installed the separate panel. No separat
 
 ## Manage customer TCP ports
 
-Upgrade **Kharej first, then Iran** to 4.5.15 or later. Installation can interrupt sessions. Use the main dashboard on each host. Live edits require an active managed RV45 tunnel with saved pairing and a reachable maintenance channel. Legacy entries without saved pairing need to be paired again.
+Upgrade **Kharej first, then Iran** to 4.5.16 or later. Installation can interrupt sessions. Use the main dashboard on each host. Live edits require an active managed RV45 tunnel with saved pairing and a reachable maintenance channel. Legacy entries without saved pairing need to be paired again.
 
 - **Remove** on Iran: open the tunnel by number, press **p**, choose **2**, select the port by its list number, review the new list and press **1**. Keep at least one port. Stop or delete the tunnel to close all ports.
 - **Add or replace**: on Kharej open the matching tunnel, press **p**, enter the complete list of extra approved destination ports (for example 6004,6005) and type **allow**. On Iran press **p** and choose **1** to add or **3** to replace. For replacement select the old port by number first. Enter the new TCP port and confirm with **1**. The target service must be running on the Kharej host. Only approve services intended for public access.
@@ -33,7 +39,7 @@ Upgrade **Kharej first, then Iran** to 4.5.15 or later. Installation can interru
 
 ## Manual installation
 
-### RevLink 4.5.15 on both servers
+### RevLink 4.5.16 on both servers
 
 [Download revlink-main.zip](https://github.com/Cafe33/revlink/archive/refs/heads/main.zip) and upload it to `/root/` on each Linux server. Run as root with Bash, unzip, sha256sum and flock installed. The installer selects AMD64, ARM64 or ARMv7 automatically.
 
@@ -67,12 +73,12 @@ Extract this ZIP into a new directory. On each host run as root:
 
 The dashboard uses /opt/revlink-v42/revlink menu. Existing revlink-v42 portal and bridge units and /etc/revlink-v42 metadata are reused in place. The installer restarts running managed services one at a time. Sessions may disconnect. A service that was stopped remains stopped. Keep a backup of /etc/revlink-v42 and your previous release. Run install-local.sh from that release to roll back. The separate Edge preview is left alone. Its settings are not imported. Avoid allocating its active ports twice.
 
-For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.15 files on main.
+For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.16 files on main.
 
 ## New pair
 1. On Kharej choose n then 1. Supply the actual public IPv4 of Iran or a DNS-only hostname resolving to it. The outbound source address must match. Copy the fresh private RV45 code securely. Do not post the code or key files. Old RV42 Cloudflare-only codes are for legacy connections and do not enable unified testing.
 2. On Iran choose n then 2. Paste the code and enter your own proxied hostname without scheme, path or port. Enter an empty hostname to skip Cloudflare. Setup requires a working TCP control channel in at least one direction, independently of Cloudflare. If both directions fail, no route measurements can run.
-3. Each available WSS port (443, 8443, 2053, 2083, 2087, 2096) is measured sequentially. gRPC uses 443 only. The client connects to the current Cloudflare IPv4 addresses of your hostname. Previous saved IP preferences only reorder matching DNS results. TLS validation remains enabled. The actual WebSocket upgrade and authenticated relay transfer must succeed. Each denied HTTP request ends that attempt. No customer payloads are replayed.
+3. Each available WSS port (443, 8443, 2053, 2083, 2087, 2096) is measured sequentially. Direct gRPC benchmarks use 443. Reverse gRPC also probes the other five ports experimentally. The client connects to the current Cloudflare IPv4 addresses of your hostname. Previous saved IP preferences only reorder matching DNS results. TLS validation remains enabled. The actual WebSocket upgrade and authenticated relay transfer must succeed. Each denied HTTP request ends that attempt. No customer payloads are replayed.
 4. Per protocol the best successful port is selected by the harmonic mean of receive rates divided by (1 + (RTT + 2*jitter)/150), with times in ms. The overall top three are retested on their winning ports. The final route is your choice. Pick its ID or a compatible group, then enter the authenticated customer TCP ports. They will be exposed on Iran. Ensure the service listens on the foreign server local interface address or wildcard. Avoid unprotected admin services.
 5. The full benchmark can consume multiple GiB and share bandwidth with live traffic. Occupied ports are skipped. If an old test portal occupies the preferred port, remove only that unused test through its own menu or use the remaining free ports.
 

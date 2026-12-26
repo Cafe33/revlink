@@ -30,6 +30,9 @@ func (p pair) reserved(port int) bool {
 		return port == p.Base
 	}
 	if p.Iran != "" {
+		if p.Split && p.Compact {
+			return port >= p.Base && port <= p.Base+compactSpan-1
+		}
 		if p.Split {
 			return port >= p.Base && port <= p.Base+2*stride
 		}
@@ -355,7 +358,7 @@ func (p pair) controlDial() (net.Conn, error) {
 	}
 	var failures []error
 	for _, m := range []string{"cf-grpc", "cf-ws"} {
-		if !allowedEdge(m, strconv.Itoa(p.Base)) {
+		if (m == "cf-grpc" && p.Base != 443) || !allowedEdge(m, strconv.Itoa(p.Base)) {
 			continue
 		}
 		ctx, cancel := context.WithCancel(context.Background())

@@ -106,7 +106,7 @@ func runMenu() error {
 }
 func classicMenu(m *menuReader) error {
 	for {
-		action, err := m.choice("RevLink v4.5.15 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
+		action, err := m.choice("RevLink v4.5.16 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -217,7 +217,7 @@ func installUnit(item record, args []string) error {
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.5.15 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+	body := "[Unit]\nDescription=RevLink v4.5.16 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
 		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if len(args) > 0 && (item.Role == "portal" && args[0] == "agent" || item.Role == "bridge" && item.Entry) {

@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.15"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.16"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -139,15 +139,18 @@ func panelHome(rows []panelRow) {
 		}
 	}
 	fmt.Printf("  %-41s %s\n\n", "Tunnels", lime(fmt.Sprintf("%d online", up))+muted(fmt.Sprintf("   /   %d total", len(rows))))
-	fmt.Println(muted("  ID    NAME      ROLE     ROUTE              STATE      LIVE    RAM MiB"))
-	for i, p := range rows {
-		fmt.Printf("  %s  %-8s  %-7s  %-17s  %s%4s  %9s\n", aqua(tunnelNumber(i+1)), p.short, clipPanel(p.role, 7), clipPanel(p.route, 17), panelState(p.state), clipPanel(p.streams, 4), clipPanel(p.mem, 9))
-		if strings.HasPrefix(p.rec.Endpoint, "Peer: ") {
-			fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 55))
-			fmt.Println(muted("        Peer   ") + aqua(strings.TrimPrefix(p.rec.Endpoint, "Peer: ")))
-			continue
+	pad := func(s string, n int) string {
+		s = clipPanel(s, n)
+		for len(s) < n {
+			s += " "
 		}
-		fmt.Println(muted("        Ports  ") + clipPanel(p.ports, 30) + muted("    Peer  ") + clipPanel(strings.TrimPrefix(p.rec.Endpoint, "paired "), 23))
+		return s
+	}
+	fmt.Println(muted("  " + pad("ID", 4) + "  " + pad("NAME", 9) + "  " + pad("ROLE", 7) + "  " + pad("ROUTE", 17) + "  " + pad("STATE", 11) + "  " + pad("LIVE", 4) + "  " + "RAM MiB"))
+	for i, p := range rows {
+		fmt.Println("  " + aqua(tunnelNumber(i+1)) + "  " + pad(p.short, 9) + "  " + pad(p.role, 7) + "  " + pad(p.route, 17) + "  " + panelState(p.state) + "  " + pad(p.streams, 4) + "  " + clipPanel(p.mem, 9))
+		endpoint := strings.TrimPrefix(strings.TrimPrefix(p.rec.Endpoint, "Peer: "), "paired ")
+		fmt.Println("  " + muted("endpoint  ") + aqua(pad(endpoint, 30)) + muted("ports ") + clipPanel(p.ports, 30))
 	}
 	if len(rows) == 0 {
 		fmt.Println("  No tunnels yet. Use [n] to create one.")
@@ -196,6 +199,11 @@ func panelDetail(p panelRow) {
 	if p.rec.Entry && p.state == "active" {
 		fmt.Println("  " + panelKey("t", "Retest all & change route") + "          " + muted("Keep customer ports"))
 	}
+	if p.rec.Entry {
+		fmt.Println("  " + panelKey("i", "Change Kharej IP") + "                   " + muted("Same Kharej server, new address"))
+	} else {
+		fmt.Println("  " + panelKey("t", "Show pairing code again") + "            " + muted("No need to delete the tunnel"))
+	}
 	barPanel()
 	fmt.Println("  " + panelKey("0", "Back") + "    " + muted("Enter to refresh") + "                  " + paint("1;91", "[x] Delete"))
 }
@@ -232,7 +240,17 @@ func (m *menuReader) inspectPanel(r record) error {
 				e = auditDirect(r)
 			}
 		case "t":
+			if !r.Entry {
+				e = m.kharejCode(r)
+				break
+			}
 			return m.retest(r)
+		case "i":
+			if !r.Entry {
+				e = errors.New("run this on the Iran server")
+			} else {
+				e = m.changeKharejIP(r)
+			}
 		case "v":
 			if !r.Entry || p.state != "active" {
 				e = errors.New("run this on an active Iran entry")

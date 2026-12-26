@@ -52,6 +52,12 @@ func freshBase() (int, error) {
 	return 0, errors.New("no available port block")
 }
 func showCode(p pair) {
+	if p.Split && p.Compact {
+		fmt.Printf("Kharej %s | Iran %s | 5 tunnel ports %d-%d | automatic host firewall on both sides (see journal)\n%s\n", p.IP, p.Iran, p.Base, p.Base+compactSpan-1, p.portSummary())
+		fmt.Println("Check provider ACLs and Iran inbound ports. ICMP + TLS needs root or CAP_NET_RAW and peer ICMP echo. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
+		fmt.Println(p.encode())
+		return
+	}
 	if p.Split {
 		fmt.Printf("Kharej %s | Iran %s | Pair TCP %d | automatic host firewall on both sides (see journal)\n  Protocol     Direct   Reverse\n%s\n", p.IP, p.Iran, p.Base, p.portSummary())
 		fmt.Println("Check provider ACLs and Iran inbound ports. ICMP + TLS needs root or CAP_NET_RAW and peer ICMP echo. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
@@ -126,7 +132,7 @@ func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
 		ip = ""
 	} else {
 		if iran != "" {
-			base, e = freshSplit()
+			base, e = freshCompact()
 		} else {
 			base, e = freshBase()
 		}
@@ -157,7 +163,7 @@ func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", ""}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
@@ -165,6 +171,7 @@ func createWithIranCF(cf bool, iran, name, iranCF string, origin ...int) error {
 		p.Iran = iran
 		p.IranCF = iranCF
 		p.Split = true
+		p.Compact = true
 	}
 	if name != "" {
 		if e = os.WriteFile(filepath.Join(folder, "iran-host"), []byte(name), 0600); e != nil {

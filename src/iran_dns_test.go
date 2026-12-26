@@ -62,8 +62,13 @@ func TestIranReconnect454(t *testing.T) {
 func TestResourceLimits454(t *testing.T) {
 	for _, mb := range []int64{0, 64, 256, 1024, 32768} {
 		n, s := limits454(mb*mib, 2)
-		if n < 2*mib || n > 64*mib || s > 32 || s < 8 {
+		if n < 2*mib || n > 32*mib || s > 32 || s < 8 {
 			t.Fatal(n, s)
+		}
+	}
+	for mb, want := range map[int64]int64{0: 32, 128: 32, 1024: 128, 4096: 256, 32768: 256} {
+		if got := processLimit(mb * mib); got != want*mib {
+			t.Fatal(mb, got/mib, want)
 		}
 	}
 }

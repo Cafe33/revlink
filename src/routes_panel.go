@@ -56,7 +56,9 @@ func (m *menuReader) retest(r record) error {
 	fmt.Println("  Keep TCP " + formatPorts(ports) + " / existing tunnel stays up during tests.")
 	p, e := storedRoute(filepath.Join(stateRoot, r.Name))
 	if os.IsNotExist(e) {
-		fmt.Println("  Legacy entry. Pair once with a new Kharej code to enable saved tests.")
+		fmt.Println(gold("  No saved pairing for this tunnel."))
+		fmt.Println("  It was made by an older build or with an RV42 code. Paste a Kharej code once:")
+		fmt.Println("  RV45/RV46 codes are saved, and later retests run without asking.")
 		return m.joinWith(&r)
 	}
 	if e != nil {

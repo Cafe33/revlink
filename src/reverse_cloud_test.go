@@ -43,8 +43,8 @@ func TestIranEdgePlan(t *testing.T) {
 	}
 	s.SNI = p.IranCF
 	s.Mode = "cf-grpc"
-	if p.checkReverseEdge(s) == nil {
-		t.Fatal("wrong gRPC port")
+	if p.checkReverseEdge(s) != nil {
+		t.Fatal("gRPC probe rejected")
 	}
 	s.Edge = 443
 	s.Ports = []int{443}

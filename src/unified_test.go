@@ -14,7 +14,7 @@ import (
 )
 
 func TestUnified(t *testing.T) {
-	if !allowedEdge("cf-ws", "8443") || allowedEdge("cf-grpc", "8443") || allowedEdge("cf-ws", "1234") {
+	if !allowedEdge("cf-ws", "8443") || !allowedEdge("cf-grpc", "8443") || allowedEdge("cf-ws", "1234") {
 		t.Fatal("port restriction")
 	}
 	calls := map[string]int{}

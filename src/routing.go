@@ -29,18 +29,41 @@ func (l *lane) healthy() {
 		log.Printf("Balancer %s recovered", l.label)
 	}
 }
+// Failover timing. A route with a private probe socket is marked down after
+// downAfter consecutive failures and stays behind the other routes until a
+// probe succeeds. Healthy routes are probed every probeEvery, failing or down
+// routes every probeRetry, so a dead primary is noticed within seconds.
+const (
+	probeEvery = 5 * time.Second
+	probeRetry = 2 * time.Second
+	downAfter  = 2
+	downHold   = 10 * time.Minute
+)
+
+func (l *lane) probing() bool { return l.queues[0] != nil }
 func (l *lane) bad() {
-	if l.streak.Add(1) < 3 {
-		return
-	}
+	n := l.streak.Add(1)
 	now := time.Now()
 	old := l.retry.Load()
+	if l.probing() && n >= downAfter {
+		if old < now.Add(time.Minute).UnixNano() && l.retry.CompareAndSwap(old, now.Add(downHold).UnixNano()) {
+			log.Printf("Balancer %s down, new connections use the next route until it recovers", l.label)
+		}
+		return
+	}
+	if n < 3 {
+		return
+	}
 	if old <= now.UnixNano() && l.retry.CompareAndSwap(old, now.Add(5*time.Second).UnixNano()) {
 		log.Printf("Balancer %s cooling for 5s after consecutive failures", l.label)
 	}
 }
 func (l *lane) state() string {
-	if time.Now().UnixNano() < l.retry.Load() {
+	left := l.retry.Load() - time.Now().UnixNano()
+	if left > int64(time.Minute) {
+		return "down"
+	}
+	if left > 0 {
 		return "cooling"
 	}
 	if l.streak.Load() != 0 {
@@ -209,10 +232,10 @@ func (l *lane) monitor(ctx context.Context, index int) {
 		case <-ctx.Done():
 			return
 		case now := <-poll.C:
-			if l.queues[0] == nil {
+			if !l.probing() {
 				continue
 			}
-			if l.streak.Load() > 0 && next.After(now.Add(3*time.Second)) {
+			if l.streak.Load() > 0 && next.After(now.Add(probeRetry)) {
 				next = now.Add(time.Second)
 			}
 			if now.Before(next) {
@@ -222,10 +245,10 @@ func (l *lane) monitor(ctx context.Context, index int) {
 			ok := l.probe(ctx)
 			if ok {
 				l.healthy()
-				next = time.Now().Add(30 * time.Second)
+				next = time.Now().Add(probeEvery)
 			} else {
 				l.bad()
-				next = time.Now().Add(3 * time.Second)
+				next = time.Now().Add(probeRetry)
 			}
 		}
 	}

@@ -39,9 +39,15 @@ func limits454(n int64, cpu int) (int64, int) {
 	if n <= 0 {
 		n = 2048 * mib
 	}
-	budget := max(int64(2*mib), min(n/64, int64(64*mib)))
-	ceiling := min(48, 16+cpu*8, int(8+budget/(512<<10)))
+	budget := max(int64(2*mib), min(n/128, int64(32*mib)))
+	ceiling := min(32, 16+cpu*8, int(8+budget/(512<<10)))
 	return budget, ceiling
+}
+
+// processLimit is the soft heap target for one tunnel process. Every tunnel
+// runs as its own service, so the share stays small: 1/8 of RAM, at most 256 MiB.
+func processLimit(ram int64) int64 {
+	return max(int64(32*mib), min(ram/8, int64(256*mib)))
 }
 func init() { scratchLimit.Store(64 * mib) }
 func resources454() {
@@ -50,17 +56,30 @@ func resources454() {
 	readyCeiling = slots
 	scratchLimit.Store(limit)
 	if ram > 0 && os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(max(int64(32*mib), min(ram/4, int64(768*mib))))
+		debug.SetMemoryLimit(processLimit(ram))
+	}
+	if os.Getenv("GOGC") == "" {
+		// Collect at 50% heap growth instead of 100%: smaller peaks, slightly more GC CPU.
+		debug.SetGCPercent(50)
 	}
 	go func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
 		var prev uint64
 		var priorCPU int64
-		var steps int
+		var steps, idle int
 		for range tick.C {
 			var ms runtime.MemStats
 			runtime.ReadMemStats(&ms)
+			// After 30 s with no streams, hand unused heap back to the kernel.
+			if inFlight.Load() == 0 {
+				idle++
+			} else {
+				idle = 0
+			}
+			if idle == 6 && ms.HeapIdle-ms.HeapReleased > 4*mib {
+				debug.FreeOSMemory()
+			}
 			cap := debug.SetMemoryLimit(-1)
 			used := int64(ms.Sys - ms.HeapReleased)
 			if used > cap-cap/4 {

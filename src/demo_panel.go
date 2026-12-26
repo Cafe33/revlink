@@ -15,6 +15,8 @@ func demoPanelRows() []panelRow {
 		{"bd1020cc28e4", "Direct TCP/TLS", "443", "203.0.113.9:15417", "18.4", "42", "38", "81.4", "12.5"},
 		{"fb70328cd231", "Balancer", "8080, 8443", "203.0.113.27:44212", "42.8", "201", "53", "310.4", "74.1"},
 		{"e59343a41ed9", "Reverse WSS", "6016", "203.0.113.45:34271", "-", "-", "-", "-", "-"},
+		{"7c11f90a2b55", "Reverse gRPC", "7001, 7002, 7003", "203.0.113.101:52308", "12.1", "37", "44", "95.2", "14.0"},
+		{"9f22e011c688", "Reverse KCP", "9001", "Cloudflare:443", "9.8", "-", "58", "22.4", "6.1"},
 	} {
 		r := record{Name: "revlink-v42-bridge-" + it.name, Kind: "Iran " + it.ports, Transport: it.route, Endpoint: it.peer, Entry: true}
 		r.Reverse = strings.HasPrefix(it.route, "Reverse")
@@ -82,6 +84,6 @@ func panelPreview() error {
 			i = n
 			continue
 		}
-		fmt.Println("  Preview only. Use 1-4, t, 0 or q.")
+		fmt.Println("  Preview only. Use 1-" + strconv.Itoa(len(list)) + ", t, 0 or q.")
 	}
 }

@@ -34,6 +34,8 @@ type pair struct {
 	ctrl                int
 	renew, domainName   string
 	IranCF              string `json:",omitempty"`
+	Compact             bool   `json:",omitempty"`
+	lane                int
 }
 type activeKey struct{}
 type selection struct {
@@ -47,6 +49,7 @@ type selection struct {
 	Ports          []int
 	Edge           int
 	Group          []selection
+	Compact        bool `json:",omitempty"`
 }
 type request struct {
 	Key    string
@@ -57,6 +60,9 @@ type response struct{ Error, Note string }
 func readText(f string) string { b, _ := os.ReadFile(f); return strings.TrimSpace(string(b)) }
 func (p pair) encode() string {
 	b, _ := json.Marshal(p)
+	if p.Split && p.Compact {
+		return "RV46." + base64.RawURLEncoding.EncodeToString(b)
+	}
 	if p.Split {
 		return "RV45." + base64.RawURLEncoding.EncodeToString(b)
 	}
@@ -69,8 +75,9 @@ func goodIP(s string) bool {
 func decodePair(s string) (pair, error) { return parseCode(s, false) }
 func parseCode(s string, saved bool) (pair, error) {
 	var p pair
-	if len(s) > 2048 || (!strings.HasPrefix(s, "RV45.") && !strings.HasPrefix(s, "RV42.")) {
-		return p, errors.New("expected RV45 or RV42 code")
+	compact := strings.HasPrefix(s, "RV46.")
+	if len(s) > 2048 || (!compact && !strings.HasPrefix(s, "RV45.") && !strings.HasPrefix(s, "RV42.")) {
+		return p, errors.New("expected RV46, RV45 or RV42 code")
 	}
 	raw, e := base64.RawURLEncoding.DecodeString(s[5:])
 	if e != nil {
@@ -79,7 +86,7 @@ func parseCode(s string, saved bool) (pair, error) {
 	if e = json.Unmarshal(raw, &p); e != nil {
 		return p, e
 	}
-	if p.Split != strings.HasPrefix(s, "RV45.") || p.Split && !p.validSplit() {
+	if p.Compact != compact || p.Split != (compact || strings.HasPrefix(s, "RV45.")) || p.Split && !p.validSplit() {
 		return p, errors.New("invalid port layout")
 	}
 	if p.IranCF != "" {
@@ -265,7 +272,22 @@ func agent(ctx context.Context, args []string) error {
 	}
 	host := readText(filepath.Join(root, "local-ip"))
 	if !localIP(host) {
-		return errors.New("backend address no longer assigned to this server")
+		// The server got a new address: follow it instead of failing on every restart.
+		next, e := localRoute()
+		if e != nil || next == host || !localIP(next) {
+			return errors.New("backend address no longer assigned to this server")
+		}
+		log.Printf("Local address changed %s -> %s, updating tunnel", host, next)
+		if e = os.WriteFile(filepath.Join(root, "local-ip"), []byte(next), 0600); e != nil {
+			return e
+		}
+		if p.IP == host && publicIran(next) {
+			p.IP = next
+			if e = persist(filepath.Join(root, "pair.json"), p); e != nil {
+				return e
+			}
+		}
+		host = next
 	}
 	if p.cloud() {
 		return serveOrigin(ctx, p, root, host)
@@ -286,6 +308,9 @@ func runAgent(ctx context.Context, p pair, root, host string) error {
 		data := p
 		if s.DataBase > 0 && p.Split {
 			data.Base = s.DataBase
+		}
+		if s.Compact && p.Split {
+			data.Compact = true
 		}
 		l, e := data.launch(ctx, s, root, host)
 		if e != nil {
@@ -471,7 +496,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 				continue
 			}
 			if s.Mode == "retest" {
-				base, err := freshSplit()
+				base, err := freshCompact()
 				if err != nil {
 					respond(response{Error: err.Error()})
 					continue
@@ -481,7 +506,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 				staged = selection{}
 				testBase = base
 				idle = time.After(10 * time.Minute)
-				respond(response{Note: strconv.Itoa(base)})
+				respond(response{Note: "c" + strconv.Itoa(base)})
 				continue
 			}
 			if s.Mode == "finalize" && testBase == 0 && s.DataBase != 0 && s.DataBase == maint.config.DataBase {
@@ -494,6 +519,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			}
 			idle = time.After(10 * time.Minute)
 			data.Base = testBase
+			data.Compact = true
 			if hasNative(maint.config) && hasNative(s) {
 				respond(response{Error: "preserving active native interface"})
 				continue
@@ -534,6 +560,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		active = nil
 		staged = selection{}
 		var reply response
+		s.Compact = data.Compact && data.Split
 		if s.Mode != "pause" {
 			for attempt := 0; attempt < 5; attempt++ {
 				active, e = data.launch(ctx, s, root, host)

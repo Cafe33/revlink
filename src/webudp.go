@@ -289,6 +289,9 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 	if d.mode == "grpc" || d.mode == "cf-grpc" {
 		req.Method = "POST"
 		req.URL.Path = rpcPath
+		if d.routeID != "" {
+			req.Header.Set("X-Revlink-Route", d.routeID)
+		}
 		if d.pairing {
 			req.URL.Path = rpcPair
 		}
@@ -416,7 +419,11 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 		if d.pairing {
 			path = "/pair"
 		}
-		ws, r, err := dial.DialContext(deadline, scheme+"://"+addr+path, http.Header{"User-Agent": []string{chromeUA}})
+		headers := http.Header{"User-Agent": []string{chromeUA}}
+		if d.routeID != "" {
+			headers.Set("X-Revlink-Route", d.routeID)
+		}
+		ws, r, err := dial.DialContext(deadline, scheme+"://"+addr+path, headers)
 		if err != nil {
 			if r != nil {
 				if cloudMode(d.mode) {
@@ -445,9 +452,10 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 var wsPool sync.Pool
 
 func h2Settings() *http.HTTP2Config {
-	stream, conn := 16<<20, 64<<20
+	// 8 MiB per stream still covers ~600 Mbps at 100 ms RTT.
+	stream, conn := 8<<20, 32<<20
 	if constrained.Load() {
-		stream, conn = 4<<20, 16<<20
+		stream, conn = 2<<20, 8<<20
 	}
 	return &http.HTTP2Config{MaxReceiveBufferPerStream: stream, MaxReceiveBufferPerConnection: conn, MaxReadFrameSize: 128 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
 }

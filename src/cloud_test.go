@@ -37,7 +37,7 @@ func TestProxiedRoutes(t *testing.T) {
 			if e := initKeys([]string{"--dir", keys}); e != nil {
 				t.Fatal(e)
 			}
-			p := pair{"example.com", "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), 443, time.Now().Unix() + 80, "", false, false, false, 0, "", "", ""}
+			p := pair{"example.com", "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), 443, time.Now().Unix() + 80, "", false, false, false, 0, "", "", "", false, 0}
 			if mode == "cf-ws" {
 				p.Base = 8443
 			}
@@ -46,7 +46,7 @@ func TestProxiedRoutes(t *testing.T) {
 				tmp.Base = port
 				tmp.IP = ""
 				got, e := decodePair(tmp.encode())
-				if e != nil || got.Base != port || !got.reserved(port) || allowedEdge("cf-grpc", strconv.Itoa(port)) != (port == 443) {
+				if e != nil || got.Base != port || !got.reserved(port) || !allowedEdge("cf-grpc", strconv.Itoa(port)) {
 					t.Fatal(port, e)
 				}
 			}

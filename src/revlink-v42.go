@@ -81,6 +81,8 @@ func main() {
 	defer stop()
 	var err error
 	switch os.Args[1] {
+	case "shared-origin":
+		err = runShared(ctx, os.Args[2:])
 	case "firewall-clean":
 		if len(os.Args) != 3 || !unitID.MatchString(os.Args[2]) {
 			return
@@ -102,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.15")
+		fmt.Println("RevLink v4.5.16")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -376,7 +378,9 @@ func portal(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	owner := ctx
 	if cloudMode(*transport) && *cfOrigin != "" {
+
 		next, closeOrigin, e := startReverseOrigin(ctx, *transport, *addr, *cfOrigin, *dir, *probeOnly)
 		if e != nil {
 			return e
@@ -645,6 +649,9 @@ func portal(ctx context.Context, args []string) error {
 	}
 	select {
 	case <-ctx.Done():
+		if owner.Err() == nil && ctx.Value(sharedKey{}) != nil {
+			return errors.New("shared Cloudflare listener disconnected")
+		}
 		return nil
 	case err := <-failures:
 		if ctx.Err() != nil {

@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -70,12 +71,19 @@ func (p *pair) renewRoute() error {
 	if e != nil {
 		return e
 	}
-	base, e := strconv.Atoi(reply.Note)
-	if e != nil || base < 10000 || base > 65535-2*stride {
+	note, compact := strings.CutPrefix(reply.Note, "c")
+	base, e := strconv.Atoi(note)
+	limit := 65535 - 2*stride
+	if compact {
+		limit = compactMaxBase
+	}
+	if e != nil || base < 10000 || base > limit {
 		return errors.New("peer did not authorize retest")
 	}
 	p.ctrl = p.Base
 	p.Base = base
+	// A 4.5.16 Kharej moves retested routes into a five-port block.
+	p.Compact = compact
 	return nil
 }
 
