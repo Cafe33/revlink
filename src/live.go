@@ -14,6 +14,8 @@ func liveRanking(todo []probe, test func(probe, *sample) (sample, error), light 
 		if tty {
 			if len(light) > 0 && light[0] {
 				header("Light test ~2 Mbps")
+			} else if len(light) > 1 && light[1] {
+				header("Quick / 0.4s per way")
 			} else {
 				header("Link benchmark")
 			}

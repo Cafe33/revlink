@@ -42,7 +42,7 @@ func pairCard(p pair) {
 	fmt.Println("  " + aqua("PRIVATE CODE") + strings.Repeat(" ", 27) + muted("Expires  ") + gold(time.Unix(p.Until, 0).UTC().Format("02 Jan 2006  15:04 UTC")))
 	fmt.Println(muted("  Copy the full line below and paste it on the Iran server."))
 	fmt.Println()
-	fmt.Println(p.encode())
+	fmt.Println(gold(p.encode()))
 	fmt.Println()
 }
 func fullRoute(r sample) string {

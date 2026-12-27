@@ -59,12 +59,12 @@ func showCode(p pair) {
 	if p.Split {
 		fmt.Printf("Kharej %s | Iran %s | Pair TCP %d | automatic host firewall on both sides (see journal)\n  Protocol     Direct   Reverse\n%s\n", p.IP, p.Iran, p.Base, p.portSummary())
 		fmt.Println("Check provider ACLs and Iran inbound ports. ICMP + TLS needs root or CAP_NET_RAW and peer ICMP echo. Private code expires", time.Unix(p.Until, 0).UTC().Format(time.RFC3339))
-		fmt.Println(p.encode())
+		fmt.Println(gold(p.encode()))
 		return
 	}
 	if p.cloud() {
 		fmt.Println("  Origin HTTPS port", p.Base)
-		fmt.Println(p.encode())
+		fmt.Println(gold(p.encode()))
 		return
 	} else {
 		fmt.Printf("Kharej %s | allow TCP %d-%d and UDP %d-%d from the Iran peer only.\n", p.IP, p.Base, p.Base+1, p.Base+1, p.Base+3)
@@ -73,7 +73,7 @@ func showCode(p pair) {
 	if p.Iran != "" {
 		fmt.Printf("  Iran return TCP %d / Link %d / Balancer blocks %d-%d (peer only)\n", p.Base, p.Base+1, p.Base+1, p.Base+11)
 	}
-	fmt.Println(p.encode())
+	fmt.Println(gold(p.encode()))
 }
 func createAgent() error           { return createAgentFor(false) }
 func createAgentFor(cf bool) error { return createFor(cf, "") }
@@ -175,7 +175,7 @@ func (m *menuReader) createBackup(cf bool, iran, name, iranCF, kh string, origin
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0, "", 0, false}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0, "", 0, false, ""}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
@@ -278,26 +278,9 @@ func (m *menuReader) joinWith(old *record) error {
 	if e != nil {
 		return e
 	}
-	name := p.FallbackHost
-	for name == "" {
-		raw, err := m.read("  Kharej Cloudflare domain (Enter to skip for RV45): ")
-		if err != nil {
-			return err
-		}
-		if raw == "" && !p.cloud() {
-			break
-		}
-		name, err = domain(raw)
-		if err == nil {
-			break
-		}
-		fmt.Println("  Hostname only, e.g. tunnel.example.com")
-	}
-	if p.cloud() {
-		if p.IP != "" && name != p.IP {
-			return errors.New("domain mismatch")
-		}
-		p.IP = name
+	name, e := m.pairDomain(&p)
+	if e != nil {
+		return e
 	}
 	if e = p.begin(); e != nil {
 		return fmt.Errorf("pairing: %w", e)

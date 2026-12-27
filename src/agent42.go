@@ -39,6 +39,7 @@ type pair struct {
 	FallbackHost        string `json:",omitempty"`
 	FallbackPort        int    `json:",omitempty"`
 	viaCF               bool
+	profile             string
 }
 type activeKey struct{}
 type selection struct {

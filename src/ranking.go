@@ -360,7 +360,8 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 		return sample{}, false, err
 	}
 	defer unlock()
-	p.light = p.Split && lightRequested()
+	p.light = p.Split && m.testProfile() == "Light"
+	p.profile = m.testProfile()
 	todo := p.probes(domainName)
 	root, e := os.MkdirTemp("", "rv45-")
 
@@ -377,12 +378,14 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	defer p.call(selection{Mode: "pause"})
 	if p.light {
 		fmt.Println("Light check: capped at ~2 Mbps payload. Not capacity.")
+	} else if p.profile == "Quick" {
+		fmt.Println("  Quick / 0.4s per direction / approximate rates")
 	} else if p.ticks(20) == 60 {
 		fmt.Println("  Sustained / up to 1 GiB per direction per probe / shared bandwidth")
 	} else {
 		fmt.Println("  Full speed / multiple port trials / tests share bandwidth and may consume many GiB")
 	}
-	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light)
+	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light, (p.profile == "Quick"))
 	p.call(selection{Mode: "pause"})
 	if len(rows) == 0 {
 		if len(notes) == 0 {
@@ -397,13 +400,16 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	if p.Iran != "" {
 		group = groupOptions(rows)
 	}
-	return m.chooseRank(rows, group, notes, p.light)
+	return m.chooseRank(rows, group, notes, p.light, p.profile == "Quick")
 }
-func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool) (sample, bool, error) {
+func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool, quick ...bool) (sample, bool, error) {
 	rank := rows
 	rows = grouped45(rank)
 	for {
 		draw45(rows, rank, group, light)
+		if len(quick) > 0 && quick[0] {
+			fmt.Println(muted("  Quick estimates / 0.4s per direction. Press F on dashboard for Full."))
+		}
 		raw, e := m.read("  Route ID          > ")
 		if e != nil || raw == "0" {
 			return sample{}, false, e
