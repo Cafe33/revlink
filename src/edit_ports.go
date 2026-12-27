@@ -18,6 +18,7 @@ import (
 
 type livePortsKey struct{}
 type livePorts struct {
+	fw  map[int]func()
 	set atomic.Pointer[map[uint16]bool]
 }
 
@@ -68,11 +69,24 @@ func changeBackend(ctx context.Context, p pair, root string, c *selection, req s
 	if c.DataBase > 0 {
 		data.Base = c.DataBase
 	}
+	committed := false
+	defer func() {
+		if !committed {
+			live.trim(c.Ports)
+		}
+	}()
 	for _, port := range next {
 		if p.reserved(port) || data.reserved(port) {
 			return fmt.Errorf("reserved port %d", port)
 		}
-		if !slices.Contains(c.Ports, port) && !slices.Contains(grants, port) {
+		if slices.Contains(c.Ports, port) {
+			continue
+		}
+		if customerTarget(port) {
+			if err := live.open(ctx, p, port); err != nil {
+				return err
+			}
+		} else if !slices.Contains(grants, port) {
 			return fmt.Errorf("approve TCP %d on Kharej first: open this tunnel > p", port)
 		}
 	}
@@ -82,6 +96,8 @@ func changeBackend(ctx context.Context, p pair, root string, c *selection, req s
 		return e
 	}
 	live.set.Store(&allowed)
+	committed = true
+	live.trim(next)
 	c.Ports = next
 	return nil
 }
@@ -129,7 +145,7 @@ func (ps *portSet) apply(edit portEdit) error {
 		if e != nil {
 			return e
 		}
-		pending[n] = l
+		pending[n] = trackPort(l)
 	}
 	tmp := filepath.Join(ps.root, "pending-ports.json")
 	if e := persist(tmp, edit.Next); e != nil {
@@ -142,9 +158,19 @@ func (ps *portSet) apply(edit portEdit) error {
 	if e := os.Rename(tmp, filepath.Join(ps.root, "public-ports.json")); e != nil {
 		return errors.Join(e, ps.syncPeer(edit.Next, ps.ports))
 	}
+	var warning error
 	for n := range ps.listeners {
 		if !slices.Contains(edit.Next, n) {
+			if l, ok := ps.listeners[n].(*managedListener); ok {
+				l.retire()
+			}
 			ps.drop(n)
+			check, err := net.Listen("tcp4", "0.0.0.0:"+strconv.Itoa(n))
+			if err != nil {
+				warning = errors.Join(warning, fmt.Errorf("saved, but TCP %d failed rebind check: %w", n, err))
+			} else {
+				check.Close()
+			}
 		}
 	}
 	for n, l := range pending {
@@ -154,7 +180,7 @@ func (ps *portSet) apply(edit portEdit) error {
 		ps.start(l, n)
 	}
 	ps.ports = edit.Next
-	return nil
+	return warning
 }
 func syncPortEdit(root string, old, next []int) error {
 	p, e := storedRoute(root)
@@ -168,6 +194,9 @@ func syncPortEdit(root string, old, next []int) error {
 		e = p.rpc(req, &answer)
 	}
 	if e != nil {
+		if answer.Error != "" {
+			return fmt.Errorf("port sync: %w", e)
+		}
 		return fmt.Errorf("port sync: %w (both hosts need 4.5.15+)", e)
 	}
 	if answer.Note != formatPorts(next) {
@@ -310,6 +339,9 @@ func (m *menuReader) editPorts(r record) error {
 		return e
 	}
 	fmt.Printf("  Public TCP %s -> %s\n", formatPorts(old), formatPorts(next))
+	if i >= 0 {
+		fmt.Printf("  Active sessions on TCP %d will close.\n", old[i])
+	}
 	a, e := m.read("  [1] Apply   Enter cancel > ")
 	if e != nil || a != "1" {
 		return e

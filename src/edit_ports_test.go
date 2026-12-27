@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -19,7 +20,7 @@ func TestEditPortsLive(t *testing.T) {
 		if e != nil {
 			t.Fatal(e)
 		}
-		return l, l.Addr().(*net.TCPAddr).Port
+		return trackPort(l), l.Addr().(*net.TCPAddr).Port
 	}
 	a, x := bind()
 	b, y := bind()
@@ -75,10 +76,23 @@ func TestEditPortsLive(t *testing.T) {
 		}
 		check(keep)
 	}
+	removed := dial(y)
+	defer removed.Close()
+	check(removed)
 	apply(false, x, x)
 	apply(false)
 	apply(false, x, n, z)
+	check(removed)
 	apply(true, x, z)
+	removed.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := removed.Read(make([]byte, 1)); err == nil || errors.Is(err, os.ErrDeadlineExceeded) {
+		t.Fatal("session survived removal", err)
+	}
+	rebound, err := net.Listen("tcp4", ":"+strconv.Itoa(y))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rebound.Close()
 	if _, e := b.Accept(); !errors.Is(e, net.ErrClosed) {
 		t.Fatal(e)
 	}

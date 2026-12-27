@@ -74,7 +74,8 @@ func (f firewall) apply(r rule, add bool) (bool, error) {
 	if customer {
 		source = r.Source
 	}
-	if !unitID.MatchString(tag) || !customer && !cloud && (e != nil || !ip.Is4() || !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() || !icmpRule && r.Port < 10000) || r.End > 65535 || r.End < r.Port || r.End > r.Port+2 || (r.Proto != "tcp" && r.Proto != "udp" && !icmpRule) {
+	target := strings.HasPrefix(tag, "revlink-v42-portal-") && r.Proto == "tcp" && r.Port == r.End && validPort(r.Port) && r.Port != 22 && publicIran(r.Source)
+	if !unitID.MatchString(tag) || !customer && !cloud && (e != nil || !ip.Is4() || !ip.IsGlobalUnicast() && !ip.IsLinkLocalUnicast() || !icmpRule && !target && r.Port < 10000) || r.End > 65535 || r.End < r.Port || r.End > r.Port+2 || (r.Proto != "tcp" && r.Proto != "udp" && !icmpRule) {
 		return false, errors.New("invalid managed firewall rule")
 	}
 	port := strconv.Itoa(r.Port)
@@ -296,6 +297,9 @@ func permitLink(ctx context.Context, source string, port int, mode, pin string, 
 	path := filepath.Join(f.root, name)
 	added, e := f.apply(r, true)
 	if e != nil {
+		if dst, ok := ctx.Value(targetErrorKey{}).(*error); ok {
+			*dst = e
+		}
 		log.Printf("Firewall warning %s %d: %v", mode, port, e)
 		return noop
 	}
@@ -304,6 +308,9 @@ func permitLink(ctx context.Context, source string, port int, mode, pin string, 
 	}
 	if e = persist(path, r); e != nil {
 		_, err := f.apply(r, false)
+		if dst, ok := ctx.Value(targetErrorKey{}).(*error); ok {
+			*dst = e
+		}
 		log.Print("firewall state: ", e, " rollback: ", err)
 		return noop
 	}

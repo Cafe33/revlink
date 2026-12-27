@@ -213,7 +213,7 @@ func groupEntry(ctx context.Context, root string) error {
 		if e != nil {
 			return e
 		}
-		ls = append(ls, l)
+		ls = append(ls, trackPort(l))
 	}
 	ctx = iranFirewall(ctx, root)
 	pub := ls

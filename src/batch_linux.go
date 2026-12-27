@@ -58,6 +58,9 @@ func tcpCopy(src net.Conn, w *trackedWriter) (bool, error) {
 	if a, ok := src.(*attempt45); ok {
 		src = a.Conn
 	}
+	if c, ok := src.(*customerSession); ok {
+		src = c.TCPConn
+	}
 	tcp, ok := src.(*net.TCPConn)
 	if !ok {
 		return false, nil

@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.19")
+		fmt.Println("RevLink v4.5.20")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -436,6 +436,9 @@ func portal(ctx context.Context, args []string) error {
 			listener, err := customerListener(ctx, pair.input, address)
 			if err != nil {
 				return fmt.Errorf("%s: %w", address, err)
+			}
+			if editable {
+				listener = trackPort(listener)
 			}
 			listeners = append(listeners, inbound{listener: listener, port: uint16(pair.target)})
 		}

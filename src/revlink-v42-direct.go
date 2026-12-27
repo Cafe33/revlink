@@ -275,6 +275,9 @@ func dialDirect(ctx context.Context, args []string) error {
 		if e != nil {
 			return fmt.Errorf("customer port %d is unavailable: %w", port, e)
 		}
+		if editable {
+			l = trackPort(l)
+		}
 		listeners = append(listeners, l)
 		defer closeOnCancel(ctx, l)()
 	}

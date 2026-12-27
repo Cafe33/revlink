@@ -111,6 +111,7 @@ type maintenance struct {
 type maintenanceKey struct{}
 
 func maintain(ctx context.Context, p pair, root, host string, run *live, s selection) error {
+	defer restoreTargets(ctx, p, s.Ports)()
 	if !p.Split || !validRenew(s.Renew) {
 		defer run.stop()
 		return <-run.done
