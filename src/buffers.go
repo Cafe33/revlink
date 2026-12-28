@@ -2,15 +2,37 @@ package main
 
 import (
 	"io"
+	"sync"
 	"sync/atomic"
 )
 
 // Bound live large scratch buffers, independent of connection count.
 var largeInUse atomic.Int64
 
+const recordBytes = 16 << 10
+
+var recordPool = sync.Pool{New: func() any { b := make([]byte, recordBytes); return &b }}
+
+// Pack more busy TLS streams into the existing scratch budget.
+func borrowPayload() *[]byte {
+	limit := scratchLimit.Load()
+	if !constrained.Load() && largeInUse.Load() < limit/2 {
+		if largeInUse.Add(int64(copyBytes)) <= limit {
+			return relayBuffers.Get().(*[]byte)
+		}
+		largeInUse.Add(-int64(copyBytes))
+	}
+	if largeInUse.Add(recordBytes) <= limit {
+		return recordPool.Get().(*[]byte)
+	}
+	largeInUse.Add(-recordBytes)
+	return nil
+}
+
 type scratch struct {
 	p         *[]byte
 	hot, cold int
+	skip      int
 }
 
 func acquireScratch() scratch { return scratch{p: smallBuffers.Get().(*[]byte)} }
@@ -18,25 +40,32 @@ func (s *scratch) put() {
 	if len(*s.p) == copyBytes {
 		relayBuffers.Put(s.p)
 		largeInUse.Add(-int64(copyBytes))
+	} else if len(*s.p) == recordBytes {
+		recordPool.Put(s.p)
+		largeInUse.Add(-recordBytes)
 	} else {
 		smallBuffers.Put(s.p)
 	}
 	s.p = nil
 }
 func (s *scratch) adjust(n int) {
-	if len(*s.p) == copyBytes {
+	if len(*s.p) >= recordBytes {
 		if n <= 2048 {
 			s.cold++
 		} else {
 			s.cold = 0
 		}
-		if s.cold >= 3 || constrained.Load() {
+		if s.cold >= 3 || (constrained.Load() && len(*s.p) > recordBytes) {
 			s.put()
 			*s = acquireScratch()
 		}
 		return
 	}
-	if n < 3072 || constrained.Load() {
+	if s.skip > 0 {
+		s.skip--
+		return
+	}
+	if n < 3072 {
 		s.hot = 0
 		return
 	}
@@ -49,12 +78,13 @@ func (s *scratch) adjust(n int) {
 		return
 	}
 	s.hot = 0
-	if largeInUse.Add(int64(copyBytes)) > scratchLimit.Load() {
-		largeInUse.Add(-int64(copyBytes))
+	buf := borrowPayload()
+	if buf == nil {
+		s.skip = 8
 		return
 	}
 	smallBuffers.Put(s.p)
-	s.p = relayBuffers.Get().(*[]byte)
+	s.p = buf
 }
 func webCopy(dst io.Writer, src io.Reader) error {
 	s := acquireScratch()

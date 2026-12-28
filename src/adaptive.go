@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -39,7 +40,7 @@ func (s *poolSizer) adjust(ready, active int, opened uint64) int {
 	}
 	return s.goal
 }
-func (s poolSizer) manage(ctx context.Context, goal, ready *atomic.Int64, active chan struct{}, opened *atomic.Uint64) {
+func (s poolSizer) manage(ctx context.Context, goal *demandGate, ready *atomic.Int64, active chan struct{}, opened *atomic.Uint64) {
 	tick := time.NewTicker(250 * time.Millisecond)
 	defer tick.Stop()
 	var prev uint64
@@ -59,22 +60,42 @@ func (s poolSizer) manage(ctx context.Context, goal, ready *atomic.Int64, active
 		}
 	}
 }
-func waitForDemand(ctx context.Context, worker int, goal *atomic.Int64) bool {
-	if worker < int(goal.Load()) {
-		return ctx.Err() == nil
+
+type demandGate struct {
+	sync.Mutex
+	goal int
+	wake chan struct{}
+}
+
+func (g *demandGate) Store(n int64) {
+	g.Lock()
+	defer g.Unlock()
+	if int(n) > g.goal && g.wake != nil {
+		close(g.wake)
+		g.wake = nil
 	}
-	tick := time.NewTicker(150*time.Millisecond + time.Duration(worker%11)*time.Millisecond)
-	defer tick.Stop()
-	for {
+	g.goal = int(n)
+}
+func (g *demandGate) Load() int64 { g.Lock(); defer g.Unlock(); return int64(g.goal) }
+func waitForDemand(ctx context.Context, worker int, g *demandGate) bool {
+	for ctx.Err() == nil {
+		g.Lock()
+		if worker < g.goal {
+			g.Unlock()
+			return true
+		}
+		if g.wake == nil {
+			g.wake = make(chan struct{})
+		}
+		ch := g.wake
+		g.Unlock()
 		select {
 		case <-ctx.Done():
 			return false
-		case <-tick.C:
-			if worker < int(goal.Load()) {
-				return true
-			}
+		case <-ch:
 		}
 	}
+	return false
 }
 func pulse(ctx context.Context, f func()) {
 	tick := time.NewTicker(5 * time.Second)

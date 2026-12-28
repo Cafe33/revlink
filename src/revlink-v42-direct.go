@@ -320,6 +320,7 @@ func dialDirect(ctx context.Context, args []string) error {
 				case slots <- struct{}{}:
 				default:
 					rejected.Add(1)
+					targetRefused(customer)
 					customer.Close()
 					continue
 				}
@@ -441,10 +442,16 @@ func openUntil(conn net.Conn, port int, token []byte, end time.Time) (byte, erro
 }
 
 func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token []byte, ready chan idleConn, refill <-chan struct{}) {
+	failures := uint32(0)
+	lastDemand := time.Now()
 	for ctx.Err() == nil {
-		pause := time.Second
+		pause := 5 * time.Second
 		wake := refill
-		if len(ready) < cap(ready) {
+		goal := cap(ready)
+		if constrained.Load() || time.Since(lastDemand) > 30*time.Second {
+			goal = min(goal, 1)
+		}
+		if len(ready) < goal {
 			conn, err := dialer.DialContext(ctx, "tcp", peer)
 			if err == nil {
 				_ = conn.SetDeadline(time.Now().Add(handshakeLimit))
@@ -463,6 +470,7 @@ func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token 
 					_ = conn.SetDeadline(expiry)
 					select {
 					case ready <- idleConn{conn, expiry}:
+						failures = 0
 					case <-ctx.Done():
 						conn.Close()
 						return
@@ -471,6 +479,8 @@ func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token 
 				}
 				conn.Close()
 			}
+			failures++
+			pause = time.Second << min(failures-1, 3)
 			wake = nil
 		}
 		timer := time.NewTimer(pause)
@@ -479,6 +489,7 @@ func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token 
 			timer.Stop()
 			return
 		case <-wake:
+			lastDemand = time.Now()
 			timer.Stop()
 		case <-timer.C:
 		}

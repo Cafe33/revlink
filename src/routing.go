@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -17,7 +18,8 @@ type lane struct {
 	streak                  atomic.Uint32
 	failed, success, probes atomic.Uint64
 	rtt                     atomic.Int64
-	busy                    atomic.Int32
+	initGate                sync.Once
+	gate                    chan struct{}
 	pending                 atomic.Int32
 	// The socket on port zero goes only to RevLink's private test handler.
 	label string
@@ -29,10 +31,8 @@ func (l *lane) healthy() {
 		log.Printf("Balancer %s recovered", l.label)
 	}
 }
-// Failover timing. A route with a private probe socket is marked down after
-// downAfter consecutive failures and stays behind the other routes until a
-// probe succeeds. Healthy routes are probed every probeEvery, failing or down
-// routes every probeRetry, so a dead primary is noticed within seconds.
+
+// Confirm new failures promptly, then back off repeated failures.
 const (
 	probeEvery = 5 * time.Second
 	probeRetry = 2 * time.Second
@@ -109,18 +109,33 @@ func (l *lane) dispatch(ctx context.Context, c net.Conn, port int, until time.Ti
 	defer close(a.stop)
 	select {
 	case q.in <- a:
-	case <-q.done:
-		return false, false
-	case <-ctx.Done():
-		return false, false
-	case <-time.After(min(time.Until(until), 250*time.Millisecond)):
-		return false, false
+	default:
+		timer := time.NewTimer(min(time.Until(until), 250*time.Millisecond))
+		select {
+		case q.in <- a:
+			timer.Stop()
+		case <-q.done:
+			timer.Stop()
+			return false, false
+		case <-ctx.Done():
+			timer.Stop()
+			return false, false
+		case <-timer.C:
+			return false, false
+		}
 	}
 	select {
 	case ok := <-a.signal:
 		return ok, a.backend.Load()
+	default:
+	}
+	timeout := time.NewTimer(time.Until(until))
+	defer timeout.Stop()
+	select {
+	case ok := <-a.signal:
+		return ok, a.backend.Load()
 	case <-ctx.Done():
-	case <-time.After(time.Until(until)):
+	case <-timeout.C:
 	}
 	// Only the winner may read client data. An abandoned handler must release its upstream.
 	a.state.CompareAndSwap(0, 2)
@@ -159,16 +174,20 @@ nextLane:
 			return false
 		}
 		if i >= n {
-			limit := time.Now().Add(300 * time.Millisecond)
-			for l.busy.Add(1) > 4 {
-				l.busy.Add(-1)
-				if ctx.Err() != nil || time.Now().After(end) {
+			l.initGate.Do(func() { l.gate = make(chan struct{}, 4) })
+			select {
+			case l.gate <- struct{}{}:
+			default:
+				timer := time.NewTimer(min(300*time.Millisecond, time.Until(end)))
+				select {
+				case l.gate <- struct{}{}:
+					timer.Stop()
+				case <-ctx.Done():
+					timer.Stop()
 					return false
-				}
-				if time.Now().After(limit) {
+				case <-timer.C:
 					continue nextLane
 				}
-				time.Sleep(10 * time.Millisecond)
 			}
 		}
 		left := len(lanes) - i
@@ -186,7 +205,7 @@ nextLane:
 		ok, backend := l.dispatch(ctx, c, port, until)
 		l.pending.Add(-1)
 		if i >= n {
-			l.busy.Add(-1)
+			<-l.gate
 		}
 		if ok {
 			l.success.Add(1)
@@ -235,7 +254,7 @@ func (l *lane) monitor(ctx context.Context, index int) {
 			if !l.probing() {
 				continue
 			}
-			if l.streak.Load() > 0 && next.After(now.Add(probeRetry)) {
+			if l.streak.Load() == 1 && next.After(now.Add(probeRetry)) {
 				next = now.Add(time.Second)
 			}
 			if now.Before(next) {
@@ -245,13 +264,23 @@ func (l *lane) monitor(ctx context.Context, index int) {
 			ok := l.probe(ctx)
 			if ok {
 				l.healthy()
-				next = time.Now().Add(probeEvery)
+				delay := probeEvery
+				if index > 0 && l.pending.Load() == 0 {
+					delay *= 2
+				}
+				next = time.Now().Add(delay)
 			} else {
 				l.bad()
-				next = time.Now().Add(probeRetry)
+				next = time.Now().Add(recoveryDelay(l.streak.Load()))
 			}
 		}
 	}
+}
+func recoveryDelay(n uint32) time.Duration {
+	if n <= 2 {
+		return probeRetry
+	}
+	return probeRetry << min(n-2, 3)
 }
 func (l *lane) report() {
 	log.Printf("Health %s state=%s pending=%d served=%d failed=%d probes=%d last_rtt_ms=%.2f", l.label, l.state(), l.pending.Load(), l.success.Load(), l.failed.Load(), l.probes.Load(), float64(l.rtt.Load())/1000)

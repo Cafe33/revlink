@@ -35,10 +35,12 @@ func bulkTurn(slots chan struct{}) bool {
 
 type burstQueue struct {
 	bytes int
+	turn  bool
 	last  time.Time
 }
 
 func (q *burstQueue) classify(n int, now time.Time) bool {
+	q.turn = false
 	if now.Sub(q.last) > 40*time.Millisecond {
 		q.bytes = 0
 	}
@@ -48,8 +50,9 @@ func (q *burstQueue) classify(n int, now time.Time) bool {
 		return true
 	}
 	if q.bytes >= 128<<10 {
+		q.turn = true
 		q.bytes = 16385
-		if urgent.Load() > 0 {
+		if urgent.Load() > 0 && inFlight.Load() > int64(cap(bulkSlots)) {
 			runtime.Gosched()
 		}
 	}

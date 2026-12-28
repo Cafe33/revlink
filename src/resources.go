@@ -59,8 +59,12 @@ func resources454() {
 		debug.SetMemoryLimit(processLimit(ram))
 	}
 	if os.Getenv("GOGC") == "" {
-		// Collect at 50% heap growth instead of 100%: smaller peaks, slightly more GC CPU.
-		debug.SetGCPercent(50)
+		// Allow more allocation between collections on larger hosts, retaining the soft limit.
+		gc := 50
+		if ram >= 4*1024*mib {
+			gc = 85
+		}
+		debug.SetGCPercent(gc)
 	}
 	go func() {
 		tick := time.NewTicker(5 * time.Second)

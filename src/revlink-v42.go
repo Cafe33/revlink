@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.22")
+		fmt.Println("RevLink v4.5.23")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -534,6 +534,7 @@ func portal(ctx context.Context, args []string) error {
 			case userSlots <- struct{}{}:
 			default:
 				rejected.Add(1)
+				targetRefused(c)
 				c.Close()
 				continue
 			}
@@ -611,6 +612,7 @@ func portal(ctx context.Context, args []string) error {
 						if err != nil || ready != targetOK {
 							next.conn.Close()
 							if ready == targetBusy {
+								targetRefused(c)
 								return
 							}
 							if ready == targetFailed {
@@ -782,7 +784,8 @@ func bridge(ctx context.Context, args []string) error {
 	}
 	log.Printf("Bridge dialing %s, target %s, ready goal %d, active limit %d, sni=%q", *peer, destination, *pool, *maxActive, name)
 	var authenticated atomic.Bool
-	var readyCount, goal atomic.Int64
+	var readyCount atomic.Int64
+	var goal demandGate
 	cfg, managed := ctx.Value(bridgeContextKey{}).(bridgeConfig)
 	size := poolFor(*pool, managed && !cfg.Probe)
 	size.ceiling = max(size.floor, min(readyCeiling, size.ceiling))
@@ -819,8 +822,12 @@ func bridge(ctx context.Context, args []string) error {
 					log.Printf("Bridge retry in %s: %v", backoff, err)
 				}
 				delay := time.NewTimer(backoff + time.Duration((worker*37)%220)*time.Millisecond)
-				if backoff < 5*time.Second {
-					backoff = min(2*backoff, 5*time.Second)
+				if !errors.Is(err, errIdleRenew) {
+					ceiling := 15 * time.Second
+					if worker == 0 {
+						ceiling = 5 * time.Second
+					}
+					backoff = min(2*backoff, ceiling)
 				}
 				select {
 				case <-ctx.Done():
@@ -986,7 +993,7 @@ func (w *trackedWriter) Write(p []byte) (int, error) {
 	if short {
 		urgent.Add(1)
 	}
-	ticket := !short && urgent.Load() > 0 && inFlight.Load() > int64(cap(bulkSlots)) && bulkTurn(bulkSlots)
+	ticket := !short && w.queue.turn && urgent.Load() > 0 && inFlight.Load() > int64(cap(bulkSlots)) && bulkTurn(bulkSlots)
 	n, err := w.dst.Write(p)
 	if ticket {
 		<-bulkSlots
@@ -1072,15 +1079,12 @@ func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *ato
 	}
 	go copyOne(a, b, toA)
 	go copyOne(b, a, toB)
+	var timer *time.Timer
 	var ticks <-chan time.Time
 	if idle > 0 {
-		interval := idle / 4
-		if interval > 5*time.Second {
-			interval = 5 * time.Second
-		}
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		ticks = ticker.C
+		timer = time.NewTimer(idle)
+		defer timer.Stop()
+		ticks = timer.C
 	}
 	remaining := 2
 	expired := false
@@ -1094,7 +1098,9 @@ func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *ato
 				ticks = nil
 			}
 		case <-ticks:
-			if time.Since(start)-time.Duration(last.Load()) >= idle {
+			if left := idle - (time.Since(start) - time.Duration(last.Load())); left > 0 {
+				timer.Reset(left)
+			} else {
 				expired = true
 				a.Close()
 				b.Close()
