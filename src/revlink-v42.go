@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.20")
+		fmt.Println("RevLink v4.5.21")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -973,6 +973,7 @@ func periodic(ctx context.Context, report func()) {
 func validIdle(d time.Duration) bool { return d == 0 || d >= time.Second }
 
 type trackedWriter struct {
+	queue   burstQueue
 	dst     io.Writer
 	start   time.Time
 	last    *atomic.Int64
@@ -981,7 +982,18 @@ type trackedWriter struct {
 }
 
 func (w *trackedWriter) Write(p []byte) (int, error) {
+	short := w.queue.classify(len(p), time.Now())
+	if short {
+		urgent.Add(1)
+	}
+	ticket := !short && urgent.Load() > 0 && inFlight.Load() > int64(cap(bulkSlots)) && bulkTurn(bulkSlots)
 	n, err := w.dst.Write(p)
+	if ticket {
+		<-bulkSlots
+	}
+	if short {
+		urgent.Add(-1)
+	}
 	if n > 0 {
 		w.pending += uint64(n)
 		if w.pending >= 256<<10 {
@@ -1277,6 +1289,9 @@ func benchMax(ctx context.Context, args []string) error {
 		}
 	}
 	fmt.Printf("All %d streams received HTTP headers in %s\n", *streams, time.Since(launched).Round(time.Millisecond))
+	if *socket != "" {
+		go loadedSamples(ctx, *socket)
+	}
 	var received atomic.Uint64
 	streamEnds := make(chan error, *streams)
 	start := time.Now()
@@ -1298,6 +1313,8 @@ func benchMax(ctx context.Context, args []string) error {
 	defer timer.Stop()
 	defer ticker.Stop()
 	previous, stamp := uint64(0), start
+	var warmBytes uint64
+	var warmAt time.Time
 	minimum, maximum := 0.0, 0.0
 	samples := 0
 	for {
@@ -1313,6 +1330,10 @@ func benchMax(ctx context.Context, args []string) error {
 				maximum = rate
 			}
 			samples++
+			if warmAt.IsZero() {
+				warmAt = now
+				warmBytes = current
+			}
 			fmt.Printf("%s  %7.1f Mbps aggregate\n", now.Format("15:04:05"), rate)
 			previous, stamp = current, now
 		case <-timer.C:
@@ -1323,6 +1344,9 @@ func benchMax(ctx context.Context, args []string) error {
 			if samples == 0 {
 				minimum = float64(current) * 8 / time.Since(start).Seconds() / 1e6
 				maximum = minimum
+			}
+			if !warmAt.IsZero() && time.Since(warmAt) > time.Second {
+				fmt.Printf("Post-warmup %.1f Mbps | peak %.1f Mbps\n", float64(current-warmBytes)*8e-6/time.Since(warmAt).Seconds(), maximum)
 			}
 			fmt.Printf("Average %.1f Mbps | %d streams | observed 1s range %.1f..%.1f Mbps | received %d bytes\n",
 				float64(current)*8/time.Since(start).Seconds()/1e6, *streams, minimum, maximum, current)

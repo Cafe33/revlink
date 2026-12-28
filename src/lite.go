@@ -3,6 +3,15 @@ package main
 import "os"
 
 func (p pair) ticks(t byte) byte {
+	if p.profile == "Guard" {
+		return 2
+	}
+	if p.profile == "16quick" {
+		return 71
+	}
+	if p.profile == "16full" {
+		return 72
+	}
 	if (p.profile == "Quick") && (t == 10 || t == 20) {
 		return 4
 	}

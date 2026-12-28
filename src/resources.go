@@ -87,6 +87,10 @@ func resources454() {
 			} else if used < cap/2 {
 				constrained.Store(false)
 			}
+			if steps%6 == 0 {
+				base, _ := limits454(ram, runtime.GOMAXPROCS(0))
+				limit = shareScratch(base, ram, hostWorkers())
+			}
 			target := limit
 			if constrained.Load() {
 				target = max(mib, limit/4)

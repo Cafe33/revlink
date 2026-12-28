@@ -69,6 +69,9 @@ func routeFooter(rows, rank, group []sample) {
 				s = lime(s)
 			}
 			fmt.Println(s)
+			if v := r.parallel; v != nil {
+				fmt.Printf("              16 streams  %s  DL %.1f  UP %.1f Mbps\n", v.loadText(), v.dl, v.ul)
+			}
 		}
 		line()
 	}

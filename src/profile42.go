@@ -67,6 +67,7 @@ type sample struct {
 	Edge          int
 	Picks         []sample
 	trace         rateTrace
+	parallel      *capacityReport
 }
 
 func (s sample) score() float64 {
@@ -116,6 +117,12 @@ func batchBytes(t byte) int {
 	return 65536
 }
 func batchLimit(ticks byte) int {
+	if ticks == 71 {
+		return 128
+	}
+	if ticks == 72 {
+		return 512
+	}
 	if ticks == liteTick {
 		return 32
 	}
@@ -126,8 +133,14 @@ func batchLimit(ticks byte) int {
 }
 func sendBatch(c net.Conn, ticks byte) error {
 	d := time.Duration(ticks) * 100 * time.Millisecond
-	block := make([]byte, batchBytes(ticks)+1)
-	block[0] = 1
+	if ticks == 71 {
+		d = 800 * time.Millisecond
+	}
+	if ticks == 72 {
+		d = 2 * time.Second
+	}
+	block := probeBlock[:batchBytes(ticks)+1]
+
 	end := time.Now().Add(d)
 	for n := 0; n < batchLimit(ticks) && time.Now().Before(end); n++ {
 		if ticks == liteTick {
@@ -140,7 +153,9 @@ func sendBatch(c net.Conn, ticks byte) error {
 	return putByte(c, 0)
 }
 func receiveBatch(c net.Conn, ticks byte, tr *rateTrace) (float64, error) {
-	buf := make([]byte, batchBytes(ticks))
+	slab := probePool.Get().(*[65536]byte)
+	defer probePool.Put(slab)
+	buf := slab[:batchBytes(ticks)]
 	t := time.Now()
 	for n := 0; n <= batchLimit(ticks); n++ {
 		b, e := readByte(c)
@@ -151,6 +166,7 @@ func receiveBatch(c net.Conn, ticks byte, tr *rateTrace) (float64, error) {
 			elapsed := time.Since(t)
 			if tr != nil {
 				tr.elapsed = elapsed
+				tr.total = int64(n) * int64(len(buf))
 			}
 			return float64(n) * float64(len(buf)) * 8 / 1e6 / elapsed.Seconds(), nil
 		}
@@ -187,7 +203,7 @@ func serveSampleBody(c net.Conn, m string) {
 		}
 	}
 	ms, e := readByte(c)
-	if e != nil || ms < 1 || ms > 30 && ms != 60 && ms != liteTick {
+	if e != nil || ms < 1 || ms > 30 && ms != 60 && ms != liteTick && ms != 71 && ms != 72 {
 		return
 	}
 	if sendBatch(c, ms) != nil {
@@ -208,6 +224,20 @@ func measure(ctx context.Context, m, addr, name, pin string, key []byte, ticks b
 	d, e := newLinkDialer(ctx, m, addr, clientTLS(pin, name), key)
 	if e != nil {
 		return r, e
+	}
+	if ticks == 71 || ticks == 72 {
+		return parallelCapacity(r, ticks, func() (net.Conn, error) {
+			c, e := dialSetup(ctx, d, addr)
+			if e != nil {
+				return nil, e
+			}
+			c.SetDeadline(time.Now().Add(20 * time.Second))
+			if _, e = c.Write(append(append([]byte{}, linkProof(c, m, key)...), 84)); e != nil {
+				c.Close()
+				return nil, e
+			}
+			return c, nil
+		})
 	}
 	c, e := dialSetup(ctx, d, addr)
 	if e != nil {

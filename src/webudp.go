@@ -453,7 +453,7 @@ var wsPool sync.Pool
 
 func h2Settings() *http.HTTP2Config {
 	// 8 MiB per stream still covers ~600 Mbps at 100 ms RTT.
-	stream, conn := 8<<20, 32<<20
+	stream, conn := 16<<20, 48<<20
 	if constrained.Load() {
 		stream, conn = 2<<20, 8<<20
 	}
@@ -464,7 +464,7 @@ func (d *linkDialer) prepareWeb(ctx context.Context) {
 		return
 	}
 	lanes := 2
-	if d.mode == "cf-grpc" && !constrained.Load() {
+	if (d.mode == "cf-grpc" || d.mode == "https") && !constrained.Load() {
 		lanes = 4
 	}
 	for range lanes {
@@ -474,7 +474,7 @@ func (d *linkDialer) prepareWeb(ctx context.Context) {
 		} else {
 			proto.SetHTTP2(true)
 		}
-		tr := &http.Transport{ReadBufferSize: 16384, WriteBufferSize: 16384, Protocols: proto, HTTP2: h2Settings(), DialContext: d.webDial, TLSClientConfig: d.outerTLS(), TLSHandshakeTimeout: 6 * time.Second, IdleConnTimeout: 60 * time.Second}
+		tr := &http.Transport{ReadBufferSize: 32768, WriteBufferSize: 32768, Protocols: proto, HTTP2: h2Settings(), DialContext: d.webDial, TLSClientConfig: d.outerTLS(), TLSHandshakeTimeout: 6 * time.Second, IdleConnTimeout: 60 * time.Second}
 		if !cloudMode(d.mode) && d.mode != "h2c" {
 			tr.DialTLSContext = d.chromeDialTLS
 		}

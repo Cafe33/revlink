@@ -43,6 +43,7 @@ type pair struct {
 }
 type activeKey struct{}
 type selection struct {
+	Capacity       bool   `json:",omitempty"`
 	Callback       bool   `json:",omitempty"`
 	Renew          string `json:",omitempty"`
 	DataBase       int    `json:",omitempty"`

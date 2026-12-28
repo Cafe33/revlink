@@ -120,6 +120,13 @@ var foreignNames = []string{"play.google.com", "www.microsoft.com", "www.apple.c
 var iranNames = []string{"www.digikala.com", "myket.ir", "divar.ir", "www.aparat.com"}
 
 func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
+	if prior != nil && !p.light && p.profile != "Guard" {
+		if p.profile == "Quick" {
+			p.profile = "16quick"
+		} else {
+			p.profile = "16full"
+		}
+	}
 	if p.ctrl != 0 && nativeLink(v.m) {
 		_, _, dev, _ := greEnds(p.Pin)
 		if _, err := net.InterfaceByName(dev); err == nil {
@@ -224,11 +231,19 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 		progress(len(todo)+i, len(todo)+k, "Retest / "+pretty(x))
 		y, e := test(probe{x.Mode, x.Reverse}, &x)
 		if e != nil || y.score() <= 0 {
+			final = append(final, x)
 			notes = append(notes, fmt.Sprintf("Retest failed %s: %v", pretty(x), e))
 			continue
 		}
 		notes = append(notes, y.detail("Retest"))
 		notes = append(notes, fmt.Sprintf("%s  score %.1f -> %.1f", pretty(x), x.score(), y.score()))
+		if y.parallel != nil {
+			x.parallel = y.parallel
+			x.RTT = y.RTT
+			x.Jitter = y.Jitter
+			final = append(final, x)
+			continue
+		}
 		x.Down = (x.Down + y.Down) / 2
 		x.Up = (x.Up + y.Up) / 2
 		x.RTT = (x.RTT + y.RTT) / 2
@@ -362,6 +377,10 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	defer unlock()
 	p.light = p.Split && m.testProfile() == "Light"
 	p.profile = m.testProfile()
+	if p.profile == "Quick" && hostWorkers() > 1 && trafficBusy() {
+		p.profile = "Guard"
+		fmt.Println("  Busy host / 200 ms single streams only. Full overrides protection.")
+	}
 	todo := p.probes(domainName)
 	root, e := os.MkdirTemp("", "rv45-")
 
@@ -378,12 +397,17 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	defer p.call(selection{Mode: "pause"})
 	if p.light {
 		fmt.Println("Light check: capped at ~2 Mbps payload. Not capacity.")
+	} else if p.profile == "Guard" {
+		fmt.Println("  Existing traffic detected; avoiding parallel load.")
 	} else if p.profile == "Quick" {
 		fmt.Println("  Quick / 0.4s per direction / approximate rates")
 	} else if p.ticks(20) == 60 {
 		fmt.Println("  Sustained / up to 1 GiB per direction per probe / shared bandwidth")
 	} else {
 		fmt.Println("  Full speed / multiple port trials / tests share bandwidth and may consume many GiB")
+	}
+	if !p.light && p.profile != "Guard" {
+		fmt.Println("  Top 3: 16-stream confirmation. Table ranks single streams; D shows capacity.")
 	}
 	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light, (p.profile == "Quick"))
 	p.call(selection{Mode: "pause"})

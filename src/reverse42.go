@@ -75,6 +75,9 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 	if probe {
 		ports = "1"
 		pool = "1"
+		if s.Capacity {
+			pool = "17"
+		}
 	}
 	key, e := base64.RawURLEncoding.DecodeString(s.Session)
 	if e != nil || len(key) != 32 {
@@ -126,6 +129,20 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 }
 func socketMeasure(path, mode string, ticks byte) (sample, error) {
 	r := sample{Mode: mode, Path: label(mode), Reverse: true}
+	if ticks == 71 || ticks == 72 {
+		return parallelCapacity(r, ticks, func() (net.Conn, error) {
+			c, e := net.DialTimeout("unix", path, time.Second)
+			if e != nil {
+				return nil, e
+			}
+			c.SetDeadline(time.Now().Add(20 * time.Second))
+			if e = putByte(c, 33); e != nil {
+				c.Close()
+				return nil, e
+			}
+			return c, nil
+		})
+	}
 	c, e := net.DialTimeout("unix", path, time.Second)
 	if e != nil {
 		return r, e
@@ -182,7 +199,7 @@ func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks by
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	s := selection{Mode: mode, Edge: edge, Reverse: true, SNI: name, Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token"))}
+	s := selection{Capacity: ticks == 71 || ticks == 72, Mode: mode, Edge: edge, Reverse: true, SNI: name, Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token"))}
 	if e := p.call(s); e != nil {
 		return r, e
 	}
