@@ -562,7 +562,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			idle = time.After(10 * time.Minute)
 			data.Base = testBase
 			data.Compact = true
-			if hasNative(maint.config) && hasNative(s) {
+			if hasNative(maint.config) && hasNative(s) && (nativeKind(maint.config) != nativeKind(s) || maint.config.Peer != s.Peer) {
 				respond(response{Error: "preserving active native interface"})
 				continue
 			}

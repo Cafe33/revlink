@@ -21,8 +21,14 @@ func (m *menuReader) confirmRoute(r record, s sample) (bool, error) {
 	fmt.Println("  Selected   " + aqua(routeTitle(s)))
 	for _, x := range append([]sample{s}, s.Picks...) {
 		if x.Mode != "" {
-			fmt.Printf("  %-23s  %5.1f ms   ↓ %.1f   ↑ %.1f Mbps\n", pretty(x), x.RTT, x.Down, x.Up)
-			if x.Name != "" {
+			if x.Down == 0 && x.Up == 0 {
+				fmt.Println("  " + pretty(x))
+			} else {
+				fmt.Printf("  %-23s  %5.1f ms   ↓ %.1f   ↑ %.1f Mbps\n", pretty(x), x.RTT, x.Down, x.Up)
+			}
+			if x.Name == "" {
+				fmt.Println("  SNI        off")
+			} else {
 				fmt.Println("  Host       " + cleanPanel(x.Name))
 			}
 		}

@@ -1,4 +1,10 @@
-# RevLink 4.5.21 | Linux
+# RevLink 4.5.22 | Linux
+
+## 4.5.22 SNI settings
+
+Upgrade Kharej first, then Iran. On Iran open an active tunnel and press h. For a balancer choose a member. Use 1 for Iranian and international names, 2 to include a custom hostname or 3 for off where supported. The first ranking compares RTT and jitter through the paired route. Press v for an optional short download and upload comparison (up to 256 MiB per row plus overhead). Results can vary with load. Choose a row and review before applying. Applying reconnects sessions and keeps customer ports. Use 0 to cancel.
+
+Requires saved retest credentials. The name affects the TLS layer only. Cloudflare keeps its paired hostname and offers an active tunnel speed test. REALITY requires a name. Native links require matching peers and interface type.
 
 ## 4.5.21 performance
 
@@ -50,16 +56,16 @@ Use this command even if you previously installed the separate panel. No separat
 
 ## Manage customer TCP ports
 
-Upgrade **Kharej first, then Iran** to 4.5.21 or later. Installation can interrupt sessions. Use the main dashboard on each host. Live edits require an active managed RV45 tunnel with saved pairing and a reachable maintenance channel. Legacy entries without saved pairing need to be paired again.
+Upgrade **Kharej first, then Iran** to 4.5.22 or later. Installation can interrupt sessions. Use the main dashboard on each host. Live edits require an active managed RV45 tunnel with saved pairing and a reachable maintenance channel. Legacy entries without saved pairing need to be paired again.
 
 - **Remove** on Iran: open the tunnel by number, press **p**, choose **2**, select the port by its list number, review the new list and press **1**. Keep at least one port. Stop or delete the tunnel to close all ports.
-- **Add or replace**: install 4.5.21 on both ends. On Iran use p for same-number changes. Kharej automatically accepts existing wildcard Xray TCP listeners identified by ss (except 22) and requests a runtime rule scoped to the paired Iran IPv4 on supported host firewalls. This delegates public exposure of those Xray services to the paired Iran operator. For other targets, on Kharej open the matching tunnel, press **p**, enter the complete list of extra approved destination ports (for example 6004,6005) and type **allow**. On Iran press **p** and choose **1** to add or **3** to replace. For replacement select the old port by number first. Enter the new TCP port and confirm with **1**. The target service must be running on the Kharej host. Only approve services intended for public access.
+- **Add or replace**: install 4.5.22 on both ends. On Iran use p for same-number changes. Kharej automatically accepts existing wildcard Xray TCP listeners identified by ss (except 22) and requests a runtime rule scoped to the paired Iran IPv4 on supported host firewalls. This delegates public exposure of those Xray services to the paired Iran operator. For other targets, on Kharej open the matching tunnel, press **p**, enter the complete list of extra approved destination ports (for example 6004,6005) and type **allow**. On Iran press **p** and choose **1** to add or **3** to replace. For replacement select the old port by number first. Enter the new TCP port and confirm with **1**. The target service must be running on the Kharej host. Only approve services intended for public access.
 - Enter **-** in Kharej approvals to clear extra permissions. This does not disconnect active targets. To stop new connections remove the active port from Iran. Removing or replacing a port closes its active customer connections immediately and checks that Iran can bind the old port again. Other ports stay active.
 - Edits use the authenticated control channel without restarting either unit. The effective port lists are public-ports.json on Iran and selected.json on Kharej. Startup arguments may still show the initial list. If the confirmation is lost, retry the same edit and verify both dashboards. Firewall updates are best effort and only RevLink-managed rules are released.
 
 ## Manual installation
 
-### RevLink 4.5.21 on both servers
+### RevLink 4.5.22 on both servers
 
 [Download revlink-main.zip](https://github.com/Cafe33/revlink/archive/refs/heads/main.zip) and upload it to `/root/` on each Linux server. Run as root with Bash, unzip, sha256sum and flock installed. The installer selects AMD64, ARM64 or ARMv7 automatically.
 
@@ -93,7 +99,7 @@ Extract this ZIP into a new directory. On each host run as root:
 
 The dashboard uses /opt/revlink-v42/revlink menu. Existing revlink-v42 portal and bridge units and /etc/revlink-v42 metadata are reused in place. The installer restarts running managed services one at a time. Sessions may disconnect. A service that was stopped remains stopped. Keep a backup of /etc/revlink-v42 and your previous release. Run install-local.sh from that release to roll back. The separate Edge preview is left alone. Its settings are not imported. Avoid allocating its active ports twice.
 
-For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.21 files on main.
+For GitHub distribution publish the entire package together at the repository root before using install.sh. The online installer needs matching 4.5.22 files on main.
 
 ## New pair
 1. On Kharej choose n then 1. Supply the actual public IPv4 of Iran or a DNS-only hostname resolving to it. The outbound source address must match. Copy the fresh private RV45 code securely. Do not post the code or key files. Old RV42 Cloudflare-only codes are for legacy connections and do not enable unified testing.

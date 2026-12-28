@@ -12,6 +12,7 @@ import (
 	"os/exec"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -34,7 +35,54 @@ func ipRun(args ...string) error {
 	return nil
 }
 func nativeLink(m string) bool { return m == "gre" || m == "ipip" }
+
+type nativeLease struct {
+	peer, kind string
+	iran       bool
+	refs       int
+	close      func()
+}
+
+var leaseMu sync.Mutex
+var leases = map[string]*nativeLease{}
+
 func greStart(pin, remote string, iran bool, kind string) (func(), error) {
+	leaseMu.Lock()
+	defer leaseMu.Unlock()
+	l := leases[pin]
+	if l == nil {
+		close, e := greCreate(pin, remote, iran, kind)
+		if e != nil {
+			return func() {}, e
+		}
+		l = &nativeLease{remote, kind, iran, 0, close}
+		leases[pin] = l
+	} else if l.peer != remote || l.kind != kind || l.iran != iran {
+		return func() {}, errors.New("native interface busy")
+	}
+	l.refs++
+	return sync.OnceFunc(func() {
+		leaseMu.Lock()
+		defer leaseMu.Unlock()
+		l.refs--
+		if l.refs == 0 {
+			delete(leases, pin)
+			l.close()
+		}
+	}), nil
+}
+func nativeKind(s selection) string {
+	if nativeLink(s.Mode) {
+		return s.Mode
+	}
+	for _, x := range s.Group {
+		if nativeLink(x.Mode) {
+			return x.Mode
+		}
+	}
+	return ""
+}
+func greCreate(pin, remote string, iran bool, kind string) (func(), error) {
 	off := func() {}
 	if kind == "" {
 		kind = "gre"

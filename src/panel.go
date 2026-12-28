@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.21"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.22"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -197,6 +197,9 @@ func panelDetail(p panelRow) {
 		fmt.Println("  " + panelKey("a", "Check direct ports") + "                " + muted("TCP connect only"))
 	}
 	if p.rec.Entry && p.state == "active" {
+		if validMode(p.rec.Wire) || p.rec.Wire == "balance" {
+			fmt.Println("  " + panelKey("h", "SNI settings") + "                      " + muted(sniLabel(p.rec.Hostname)))
+		}
 		fmt.Println("  " + panelKey("t", "Retest all & change route") + "          " + muted("Keep customer ports"))
 	}
 	if p.rec.Entry {
@@ -239,6 +242,12 @@ func (m *menuReader) inspectPanel(r record) error {
 			if r.Entry && p.state == "active" {
 				e = auditDirect(r)
 			}
+		case "h":
+			if p.state != "active" {
+				e = errors.New("start the tunnel first")
+				break
+			}
+			return m.sniMenu(r, false)
 		case "t":
 			if !r.Entry {
 				e = m.kharejCode(r)

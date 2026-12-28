@@ -12,13 +12,16 @@ func demoPanelRows() []panelRow {
 	var list []panelRow
 	for i, it := range []struct{ name, route, ports, peer, mem, live, rtt, down, up string }{
 		{"ea240da319e0", "Reverse REALITY", "6001, 6002", "203.0.113.8:31580", "31.6", "128", "41", "216.8", "36.2"},
-		{"bd1020cc28e4", "Direct TCP/TLS", "443", "203.0.113.9:15417", "18.4", "42", "38", "81.4", "12.5"},
+		{"bd1020cc28e4", "Direct HTTPS/H2", "443", "203.0.113.9:15417", "18.4", "42", "38", "81.4", "12.5"},
 		{"fb70328cd231", "Balancer", "8080, 8443", "203.0.113.27:44212", "42.8", "201", "53", "310.4", "74.1"},
 		{"e59343a41ed9", "Reverse WSS", "6016", "203.0.113.45:34271", "-", "-", "-", "-", "-"},
 		{"7c11f90a2b55", "Reverse gRPC", "7001, 7002, 7003", "203.0.113.101:52308", "12.1", "37", "44", "95.2", "14.0"},
 		{"9f22e011c688", "Reverse KCP", "9001", "Cloudflare:443", "9.8", "-", "58", "22.4", "6.1"},
 	} {
 		r := record{Name: "revlink-v42-bridge-" + it.name, Kind: "Iran " + it.ports, Transport: it.route, Endpoint: it.peer, Entry: true}
+		if i == 1 {
+			r.Wire = "https"
+		}
 		r.Reverse = strings.HasPrefix(it.route, "Reverse")
 		p := panelData(r, "ActiveState=active UnitFileState=enabled", "")
 		p.mem, p.streams, p.rtt, p.down, p.up = it.mem, it.live, it.rtt, it.down, it.up
@@ -36,6 +39,14 @@ func panelPreview() error {
 	sc := bufio.NewScanner(os.Stdin)
 	i := 0
 	m := &menuReader{input: sc}
+	if len(os.Args) > 2 && (os.Args[2] == "sni" || os.Args[2] == "sni-live") {
+		i = 2
+
+		if e := m.sniMenu(list[1].rec, true); e != nil {
+			return e
+		}
+		os.Args[2] = "sni"
+	}
 	if len(os.Args) > 2 && os.Args[2] == "results" {
 		i = 1
 		if e := m.demoRetest(&list[0], true); e != nil {
@@ -59,6 +70,12 @@ func panelPreview() error {
 		s := strings.TrimSpace(sc.Text())
 		if s == "q" || s == "0" && i == 0 {
 			return nil
+		}
+		if s == "h" && i > 0 {
+			if e := m.sniMenu(list[i-1].rec, true); e != nil {
+				return e
+			}
+			continue
 		}
 		if s == "a" && i > 0 && !list[i-1].rec.Reverse {
 			header("Direct access")
