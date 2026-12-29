@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.28"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.29"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -201,6 +201,7 @@ func panelDetail(p panelRow) {
 			fmt.Println("  " + panelKey("h", "SNI settings") + "                      " + muted(sniLabel(p.rec.Hostname)))
 		}
 		fmt.Println("  " + panelKey("t", "Test & replace active tunnel") + "          " + muted("Keep customer ports"))
+		fmt.Println("  " + panelKey("f", "Recover with fresh Kharej code"))
 	}
 	if p.rec.Entry && p.rec.Wire == "balance" && (p.state == "inactive" || p.state == "failed") {
 		fmt.Println("  " + panelKey("b", "Replace active tunnel with this entry"))
@@ -257,6 +258,8 @@ func (m *menuReader) inspectPanel(r record) error {
 				break
 			}
 			return m.retest(r)
+		case "f":
+			return m.joinWith(&r)
 		case "b":
 			e = m.replaceSaved(r)
 		case "i":

@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -61,18 +60,14 @@ func (m *menuReader) retest(r record) error {
 	header("Retest all routes")
 	fmt.Println("  Keep TCP " + formatPorts(ports) + " / existing tunnel stays up during tests.")
 	p, e := storedRoute(filepath.Join(stateRoot, r.Name))
-	if os.IsNotExist(e) {
-		fmt.Println(gold("  No saved pairing for this tunnel."))
-		fmt.Println("  It was made by an older build or with an RV42 code. Paste a Kharej code once:")
-		fmt.Println("  RV45/RV46 codes are saved, and later retests run without asking.")
-		return m.joinWith(&r)
-	}
 	if e != nil {
-		return e
+		fmt.Println(gold("  Saved pairing unavailable / " + cleanPanel(e.Error())))
+		return m.joinWith(&r)
 	}
 	fmt.Println("  Saved pairing / bandwidth shared with existing traffic")
 	if e = p.renewRoute(); e != nil {
-		return fmt.Errorf("saved retest unavailable, check both builds: %w", e)
+		fmt.Println(gold("  Saved pairing unreachable / " + cleanPanel(e.Error())))
+		return m.joinWith(&r)
 	}
 	defer p.call(selection{Mode: "pause"})
 	s, ok, e := p.ranking(m, p.domainName)
@@ -87,7 +82,7 @@ func (m *menuReader) applyRoute(r record, p pair, s sample) error {
 		return e
 	}
 	for _, port := range ports {
-		if p.reserved(port) {
+		if p.reserved(port) || cloudPortConflict(s, port) {
 			return fmt.Errorf("link conflicts with customer port %d", port)
 		}
 	}

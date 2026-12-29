@@ -1,4 +1,4 @@
-# RevLink 4.5.28 | Linux
+# RevLink 4.5.29 | Linux
 
 The installer also attempts to start failed and inactive boot-enabled managed units, including manually stopped enabled units. Disabled units are skipped for recovery. Set REVLINK_RECOVER=0 to skip recovery. Active units reconnect during binary upgrades. Recovery checks process status, not end-to-end traffic.
 
@@ -17,6 +17,8 @@ Full is the default benchmark profile. It uses 16 streams for protocol capacity 
 On Iran, open the stopped or failed balancer and use **b** to replace the active managed entry with the same customer TCP ports. A configured direct member must pass an authenticated probe before the handover. During the handover, only the matching active entry is paused. If the replacement fails, RevLink stops it and starts the previous entry. The replacement inherits the old entry's boot setting. Both TCP ports remain assigned to the selected entry. A short reconnect is expected.
 
 ## RevLink 4.5.25
+
+On Iran, choose **Recover with fresh Kharej code** (`f`) from an active tunnel when its peer is gone. Paste a new code generated on the intended Kharej server. Retest also offers a fresh code when the saved pairing is unavailable. The menu keeps the existing customer ports.
 
 On Iran, **Test & replace active tunnel** evaluates candidate routes before handing over the existing customer ports. The replacement must pass the tunnel probe and service checks before the change is confirmed. On failure, RevLink stops the replacement and starts the previous service again. The handover can briefly interrupt connections.
 

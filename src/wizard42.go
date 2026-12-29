@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 
 	"strconv"
+	"strings"
 
 	"time"
 )
@@ -269,10 +270,27 @@ func printRow(s sample) {
 func pretty(s sample) string           { return direction(s.Reverse) + " / " + cloudLabel(s) }
 func (m *menuReader) joinAgent() error { return m.joinWith(nil) }
 func (m *menuReader) joinWith(old *record) error {
-	layoutTitle("NEW TUNNEL", "Iran")
-	input, e := m.read("  Private RV46 / RV45 / RV42 code: ")
+	prompt := "  Private RV46 / RV45 / RV42 code: "
+	if old == nil {
+		layoutTitle("NEW TUNNEL", "Iran")
+	} else {
+		ports, e := replacementPorts(*old)
+		if e != nil {
+			return e
+		}
+		if readPanelRow(*old).state != "active" {
+			return errors.New("start this entry first")
+		}
+		header("Recover tunnel")
+		fmt.Println("  Existing service stays up during tests / keep TCP " + formatPorts(ports))
+		prompt = "  Fresh private Kharej code (Enter to cancel): "
+	}
+	input, e := m.read(prompt)
 	if e != nil {
 		return e
+	}
+	if old != nil && strings.TrimSpace(input) == "" {
+		return nil
 	}
 	p, e := decodePair(input)
 	if e != nil {
@@ -294,7 +312,7 @@ func (m *menuReader) joinWith(old *record) error {
 		return m.applyRoute(*old, p, chosen)
 	}
 	customerCard(chosen)
-	prompt := "  Ports             " + aqua("> ")
+	prompt = "  Ports             " + aqua("> ")
 	if p.cloud() {
 		prompt = fmt.Sprintf("Customer TCP ports (port %d reserved): ", p.Base)
 	}
