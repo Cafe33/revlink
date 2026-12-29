@@ -256,11 +256,41 @@ func dialDirect(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	var pool atomic.Pointer[linkDialer]
+	pool.Store(dialer)
 	ready := make(chan idleConn, *warm)
+	if _, ok := ctx.Value(dispatchKey{}).(*lane); ok && *pinned && dynamicName(*transport) {
+		go serveMemberName(ctx, *dir, *transport, func(n string) (func(), error) {
+			next := base
+			next.Config = base.Config.Clone()
+			next.Config.ServerName = n
+			next.Config.ClientSessionCache = tls.NewLRUClientSessionCache(64)
+			nd, e := newLinkDialer(ctx, *transport, *peer, next, token)
+			if e != nil {
+				return nil, e
+			}
+			return func() {
+				prev := pool.Swap(nd)
+				for _, tr := range prev.h2 {
+					if x, ok := tr.(interface{ CloseIdleConnections() }); ok {
+						x.CloseIdleConnections()
+					}
+				}
+				for {
+					select {
+					case item := <-ready:
+						item.conn.Close()
+					default:
+						return
+					}
+				}
+			}, nil
+		})
+	}
 	refill := make(chan struct{}, 1)
 	if *warm > 0 {
 		go sweepIdle(ctx, ready)
-		go fillDirectWarm(ctx, dialer, *peer, token, ready, refill)
+		go fillDirectWarm(ctx, &pool, *peer, token, ready, refill)
 	}
 	listeners := make([]net.Listener, 0, len(mappings))
 	defer func() {
@@ -320,7 +350,7 @@ func dialDirect(ctx context.Context, args []string) error {
 				case slots <- struct{}{}:
 				default:
 					rejected.Add(1)
-					targetRefused(customer)
+					saturated(customer, ctx)
 					customer.Close()
 					continue
 				}
@@ -369,7 +399,7 @@ func dialDirect(ctx context.Context, args []string) error {
 						dialCtx, stopDial := context.WithCancel(ctx)
 						defer stopDial()
 						timeout := time.AfterFunc(time.Until(end), stopDial)
-						conn, err := dialer.DialContext(dialCtx, "tcp", *peer)
+						conn, err := pool.Load().DialContext(dialCtx, "tcp", *peer)
 						timeout.Stop()
 						if err != nil {
 							failed.Add(1)
@@ -441,7 +471,7 @@ func openUntil(conn net.Conn, port int, token []byte, end time.Time) (byte, erro
 	return status, err
 }
 
-func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token []byte, ready chan idleConn, refill <-chan struct{}) {
+func fillDirectWarm(ctx context.Context, pool *atomic.Pointer[linkDialer], peer string, token []byte, ready chan idleConn, refill <-chan struct{}) {
 	failures := uint32(0)
 	lastDemand := time.Now()
 	for ctx.Err() == nil {
@@ -452,6 +482,7 @@ func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token 
 			goal = min(goal, 1)
 		}
 		if len(ready) < goal {
+			dialer := pool.Load()
 			conn, err := dialer.DialContext(ctx, "tcp", peer)
 			if err == nil {
 				_ = conn.SetDeadline(time.Now().Add(handshakeLimit))
@@ -466,6 +497,10 @@ func fillDirectWarm(ctx context.Context, dialer *linkDialer, peer string, token 
 					}
 				}
 				if err == nil {
+					if pool.Load() != dialer {
+						conn.Close()
+						continue
+					}
 					expiry := time.Now().Add(17 * time.Second)
 					_ = conn.SetDeadline(expiry)
 					select {

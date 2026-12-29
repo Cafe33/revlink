@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.23")
+		fmt.Println("RevLink v4.5.24")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -534,7 +534,7 @@ func portal(ctx context.Context, args []string) error {
 			case userSlots <- struct{}{}:
 			default:
 				rejected.Add(1)
-				targetRefused(c)
+				saturated(c, ctx)
 				c.Close()
 				continue
 			}
@@ -612,7 +612,7 @@ func portal(ctx context.Context, args []string) error {
 						if err != nil || ready != targetOK {
 							next.conn.Close()
 							if ready == targetBusy {
-								targetRefused(c)
+								saturated(c, ctx)
 								return
 							}
 							if ready == targetFailed {
@@ -990,7 +990,8 @@ type trackedWriter struct {
 
 func (w *trackedWriter) Write(p []byte) (int, error) {
 	short := w.queue.classify(len(p), time.Now())
-	if short {
+	track := short && inFlight.Load() > int64(cap(bulkSlots))
+	if track {
 		urgent.Add(1)
 	}
 	ticket := !short && w.queue.turn && urgent.Load() > 0 && inFlight.Load() > int64(cap(bulkSlots)) && bulkTurn(bulkSlots)
@@ -998,7 +999,7 @@ func (w *trackedWriter) Write(p []byte) (int, error) {
 	if ticket {
 		<-bulkSlots
 	}
-	if short {
+	if track {
 		urgent.Add(-1)
 	}
 	if n > 0 {

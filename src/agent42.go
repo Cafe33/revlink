@@ -379,6 +379,28 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 	if maint != nil {
 		liveDone = maint.current.done
 	}
+	// On an authenticated replacement only, a fixed CF origin may have to
+	// be released before its successor can bind. Keep the saved route until finalize.
+	restore := func() error {
+		if maint == nil || maint.current != nil {
+			return nil
+		}
+		old := maint.config
+		prior := p
+		if p.Split && old.DataBase > 0 {
+			prior.Base = old.DataBase
+		}
+		if p.Split && old.Compact {
+			prior.Compact = true
+		}
+		run, err := prior.launch(ctx, old, root, host)
+		if err != nil {
+			return fmt.Errorf("restore previous origin: %w", err)
+		}
+		maint.current = run
+		liveDone = run.done
+		return nil
+	}
 	defer func() { active.close() }()
 	// Bound TLS handshakes, serialize authenticated reconfiguration only.
 	type incoming struct {
@@ -465,6 +487,9 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			return err
 		case <-idle:
 			active.close()
+			if err := restore(); err != nil {
+				return err
+			}
 			active = nil
 			idle = nil
 			testBase = 0
@@ -537,6 +562,15 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 				respond(response{Error: "port mismatch"})
 				continue
 			}
+			if maint.current == nil && s.Mode != "finalize" {
+				active.close()
+				active = nil
+				staged = selection{}
+				if err := restore(); err != nil {
+					respond(response{Error: err.Error()})
+					return err
+				}
+			}
 			if s.Mode == "retest" {
 				base, err := freshCompact()
 				if err != nil {
@@ -576,6 +610,10 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 					}
 				}
 				if active == nil || len(staged.Ports) == 0 {
+					if err := restore(); err != nil {
+						respond(response{Error: err.Error()})
+						return err
+					}
 					respond(response{Error: "no staged route"})
 					continue
 				}
@@ -604,6 +642,12 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		var reply response
 		s.Compact = data.Compact && data.Split
 		if s.Mode != "pause" {
+			if maint != nil && sharedOrigin(maint.config, s) {
+				maint.current.close()
+				maint.current = nil
+				liveDone = nil
+				idle = time.After(60 * time.Second)
+			}
 			for attempt := 0; attempt < 5; attempt++ {
 				active, e = data.launch(ctx, s, root, host)
 				var op *net.OpError
@@ -613,6 +657,11 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 				time.Sleep(100 * time.Millisecond)
 			}
 			if e != nil {
+				if err := restore(); err != nil {
+					json.NewEncoder(in.c).Encode(response{Error: errors.Join(e, err).Error()})
+					in.c.Close()
+					return err
+				}
 				reply.Error = e.Error()
 			} else if len(s.Ports) > 0 {
 				if maint != nil {
@@ -674,6 +723,29 @@ func greRoute(ip, kind, name string) bool {
 				} `json:"linkinfo"`
 			}
 			return e == nil && json.Unmarshal(b, &dev) == nil && len(dev) > 0 && dev[0].Info.Kind == kind && parts[i+1] == name
+		}
+	}
+	return false
+}
+
+func sharedOrigin(old, next selection) bool {
+	if len(next.Ports) == 0 {
+		return false
+	}
+	edges := func(s selection) []selection {
+		if len(s.Group) > 0 {
+			return s.Group
+		}
+		return []selection{s}
+	}
+	for _, a := range edges(old) {
+		if a.Reverse || a.Edge <= 0 || !cloudMode(a.Mode) {
+			continue
+		}
+		for _, b := range edges(next) {
+			if !b.Reverse && b.Edge == a.Edge && cloudMode(b.Mode) {
+				return true
+			}
 		}
 	}
 	return false

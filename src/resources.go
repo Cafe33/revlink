@@ -50,7 +50,27 @@ func processLimit(ram int64) int64 {
 	return max(int64(32*mib), min(ram/8, int64(256*mib)))
 }
 func init() { scratchLimit.Store(64 * mib) }
+
+// Reduce scheduler contention on shared hosts. Respect explicit operator settings.
+func workerWidth(cpu, processes int) int {
+	if processes < 3 || cpu < 2 {
+		return max(1, cpu)
+	}
+	return min(cpu, max(1, (2*cpu+processes-1)/processes))
+}
 func resources454() {
+	cpu := runtime.GOMAXPROCS(0)
+	auto := os.Getenv("GOMAXPROCS") == "" && runtime.GOOS == "linux"
+	tune := func(workers int) {
+		if auto {
+			if n := workerWidth(cpu, workers); n != runtime.GOMAXPROCS(0) {
+				runtime.GOMAXPROCS(n)
+			}
+		}
+	}
+	if auto {
+		tune(hostWorkers())
+	}
 	ram := memoryBytes()
 	limit, slots := limits454(ram, runtime.GOMAXPROCS(0))
 	readyCeiling = slots
@@ -93,7 +113,9 @@ func resources454() {
 			}
 			if steps%6 == 0 {
 				base, _ := limits454(ram, runtime.GOMAXPROCS(0))
-				limit = shareScratch(base, ram, hostWorkers())
+				workers := hostWorkers()
+				tune(workers)
+				limit = shareScratch(base, ram, workers)
 			}
 			target := limit
 			if constrained.Load() {

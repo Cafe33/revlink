@@ -21,6 +21,7 @@ type lane struct {
 	initGate                sync.Once
 	gate                    chan struct{}
 	pending                 atomic.Int32
+	capacityUntil           atomic.Int64
 	// The socket on port zero goes only to RevLink's private test handler.
 	label string
 }
@@ -146,6 +147,27 @@ func targetRefused(c net.Conn) {
 		a.backend.Store(true)
 	}
 }
+
+// Prefer another healthy lane briefly on local saturation, without demoting the route.
+func saturated(c net.Conn, ctx context.Context) {
+	targetRefused(c)
+	if l, ok := ctx.Value(dispatchKey{}).(*lane); ok {
+		l.capacityUntil.Store(time.Now().Add(250 * time.Millisecond).UnixNano())
+	}
+}
+func orderLoaded(active []*lane, now int64) {
+	var ranked [3]*lane
+	n := 0
+	for pass := 0; pass < 2; pass++ {
+		for _, l := range active {
+			if (l.capacityUntil.Load() > now || l.pending.Load() >= 64) == (pass == 1) {
+				ranked[n] = l
+				n++
+			}
+		}
+	}
+	copy(active, ranked[:n])
+}
 func routeOne(ctx context.Context, c net.Conn, port int, lanes []*lane) bool {
 	end := time.Now().Add(routeBudget)
 	// Keep configured priority within each class. Even when all are cooling,
@@ -168,10 +190,14 @@ func routeOne(ctx context.Context, c net.Conn, port int, lanes []*lane) bool {
 	for i, j := n, len(lanes)-1; i < j; i, j = i+1, j-1 {
 		order[i], order[j] = order[j], order[i]
 	}
+	orderLoaded(order[:n], now)
 nextLane:
 	for i, l := range order[:len(lanes)] {
 		if ctx.Err() != nil || time.Until(end) <= 0 {
 			return false
+		}
+		if i < n && l.retry.Load() > now && i+1 < n {
+			continue
 		}
 		if i >= n {
 			l.initGate.Do(func() { l.gate = make(chan struct{}, 4) })
@@ -246,6 +272,8 @@ func (l *lane) monitor(ctx context.Context, index int) {
 	poll := time.NewTicker(time.Second)
 	defer poll.Stop()
 	next := time.Now().Add(time.Duration(2+index) * time.Second)
+	var served uint64
+	var lastProbe time.Time
 	for {
 		select {
 		case <-ctx.Done():
@@ -260,12 +288,20 @@ func (l *lane) monitor(ctx context.Context, index int) {
 			if now.Before(next) {
 				continue
 			}
+			recent := l.success.Load()
+			if recent != served && l.streak.Load() == 0 && l.retry.Load() == 0 && time.Since(lastProbe) < 30*time.Second {
+				served = recent
+				next = now.Add(probeEvery)
+				continue
+			}
+			served = recent
+			lastProbe = now
 			l.probes.Add(1)
 			ok := l.probe(ctx)
 			if ok {
 				l.healthy()
 				delay := probeEvery
-				if index > 0 && l.pending.Load() == 0 {
+				if (index > 0 || l.capacityUntil.Load() > now.UnixNano()) && l.pending.Load() == 0 {
 					delay *= 2
 				}
 				next = time.Now().Add(delay)

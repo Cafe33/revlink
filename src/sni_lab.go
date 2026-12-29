@@ -137,9 +137,9 @@ func (m *menuReader) sniMenu(r record, local bool) error {
 		}
 		return e
 	}
-	fmt.Println(muted("  TLS layer only. Tests use the paired link."))
-	fmt.Println("  " + panelKey("1", "Check SNI") + "      Iran + Global")
-	fmt.Println("  " + panelKey("2", "Custom name") + "    Add a hostname to this comparison")
+	fmt.Println(muted("  RTT + jitter + download + upload / up to 256 MiB per name on the paired link."))
+	fmt.Println("  " + panelKey("1", "Check SNI + speed") + "      Iran + Global")
+	fmt.Println("  " + panelKey("2", "Custom name") + "    Test only this hostname")
 	if r.Wire != "reality" {
 		fmt.Println("  " + panelKey("3", "Disable SNI") + "    Confirm before switching")
 	} else {
@@ -195,7 +195,7 @@ func (m *menuReader) sniMenu(r record, local bool) error {
 			if host == "" {
 				return errors.New("invalid SNI")
 			}
-			add(host, "Custom")
+			rows = []sniResult{{host: host, region: "Custom"}}
 		}
 	} else if r.Hostname == "" {
 		return errors.New("SNI already off")
@@ -267,32 +267,39 @@ func (m *menuReader) sniMenu(r record, local bool) error {
 			return testSNI(p, r.Wire, name, root, r.Reverse, t)
 		}
 	}
-	speed := auto
+	speed := true
 	for {
-		t := byte(0)
-		if speed {
-			t = 4
-		}
+		sniTitle(r, local)
+		fmt.Println(muted("  TEST   TLS NAME                     RTT    JITTER     DOWN       UP"))
+		fmt.Println(muted("                                       ms        ms     Mbps     Mbps"))
 		for i := range rows {
 			x := &rows[i]
-			fmt.Printf("\r  Testing %d/%d   %-30s", i+1, len(rows), sniLabel(x.host))
-			x.s, x.err = test(x.host, t)
+			prefix := fmt.Sprintf("  %2d/%-2d  %-23s", i+1, len(rows), sniLabel(x.host))
+			if tty {
+				fmt.Print(prefix + "  testing ...\r")
+			}
+			x.s, x.err = test(x.host, 4)
 			x.s.Name = x.host
+			if x.err != nil {
+				fmt.Println(muted(prefix + "  unavailable"))
+				continue
+			}
+			fmt.Printf("%s %8s %8.2f %8.1f %8.1f\n", prefix, sniTime(x.s.RTT), x.s.Jitter, x.s.Down, x.s.Up)
 		}
-		fmt.Println()
+		line()
 		sortSNI(rows, speed)
 		if rows[0].err != nil {
 			return fmt.Errorf("no successful probes: %w", rows[0].err)
 		}
 		sniTable(r, rows, speed, local)
-		if !speed && op != "3" {
-			fmt.Println("  " + panelKey("v", "Speed test all") + "   0.4s each way / up to 256 MiB per row")
+		if op != "3" {
+			fmt.Println("  " + panelKey("v", "Retest") + "   0.4s each way / up to 256 MiB per row")
 		}
 		a, err := m.read("  [ID] Review    [0] Back    > ")
 		if err != nil || a == "" || a == "0" {
 			return err
 		}
-		if a == "v" && !speed && op != "3" {
+		if a == "v" && op != "3" {
 			speed = true
 			continue
 		}
@@ -314,7 +321,16 @@ func (m *menuReader) sniMenu(r record, local bool) error {
 		}
 		fmt.Println("  New SNI   " + aqua(sniLabel(pick.host)))
 		if members != nil {
-			members[idx] = pick.s
+			fmt.Printf("  Member %d / %s / %s only\n", idx+1, direction(r.Reverse), label(r.Wire))
+			if !r.Reverse && dynamicName(r.Wire) {
+				a, err := m.read("  [1] Apply to this member only / new connections   [0] Cancel > ")
+				if err != nil || a != "1" {
+					return err
+				}
+				return requestMemberName(filepath.Join(stateRoot, orig.Name, fmt.Sprintf("k%d", idx)), r.Wire, pick.host)
+			}
+			fmt.Printf("  Only member %d changes SNI. Coordinated update reconnects the balancer.\n", idx+1)
+			members[idx].Name = pick.host
 			return m.applyRoute(orig, p, sample{Picks: members})
 		}
 		return m.applyRoute(orig, p, pick.s)

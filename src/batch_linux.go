@@ -18,16 +18,19 @@ func cpuMicros() int64 {
 // Only bare TCP sockets. Never unwrap a TLS or framed transport.
 // Borrow a slab on readiness and give it back before waiting for more input.
 type tcpBatch struct {
-	raw  syscall.RawConn
-	buf  scratch
-	n    int
-	e    error
-	read func(uintptr) bool
+	raw   syscall.RawConn
+	buf   scratch
+	n     int
+	e     error
+	read  func(uintptr) bool
+	small bool
 }
 
 func (r *tcpBatch) ready(fd uintptr) bool {
 	if r.buf.p == nil {
-		r.buf.p = borrowPayload()
+		if !r.small {
+			r.buf.p = borrowPayload()
+		}
 		if r.buf.p == nil {
 			r.buf = acquireScratch()
 		}
@@ -83,6 +86,15 @@ func tcpCopy(src net.Conn, w *trackedWriter) (bool, error) {
 			}
 			if n != r.n {
 				return true, io.ErrShortWrite
+			}
+			// Avoid slab accounting and oversized reads when tiny messages arrive after idle.
+			if n <= 2048 {
+				r.small = true
+			} else if n >= 3072 {
+				r.small = false
+				if len(*r.buf.p) == 4096 {
+					r.buf.adjust(n)
+				}
 			}
 		}
 		if r.e == io.EOF {

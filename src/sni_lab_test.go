@@ -88,3 +88,10 @@ func TestSNIMenu522(t *testing.T) {
 		t.Fatal(x, e)
 	}
 }
+
+func TestCustomOnly524(t *testing.T) {
+	m := menuReader{input: bufio.NewScanner(strings.NewReader("2\ntest.example.org\n0\n"))}
+	if e := m.sniMenu(record{Entry: true, Wire: "https"}, true); e != nil {
+		t.Fatal(e)
+	}
+}
