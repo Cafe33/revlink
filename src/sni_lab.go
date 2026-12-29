@@ -255,16 +255,26 @@ func (m *menuReader) sniMenu(r record, local bool) error {
 			return err
 		}
 		defer unlock()
-		p, e = storedRoute(filepath.Join(stateRoot, r.Name))
-		if e != nil {
-			return e
-		}
-		if e = p.renewRoute(); e != nil {
-			return e
-		}
-		defer p.call(selection{Mode: "pause"})
-		test = func(name string, t byte) (sample, error) {
-			return testSNI(p, r.Wire, name, root, r.Reverse, t)
+		if members != nil && !r.Reverse && dynamicName(r.Wire) {
+			entry, err := savedDirectMember(filepath.Join(stateRoot, orig.Name), idx, r.Wire)
+			if err != nil {
+				return err
+			}
+			test = func(name string, t byte) (sample, error) {
+				return measureSavedMember(context.Background(), entry, name, t)
+			}
+		} else {
+			p, e = storedRoute(filepath.Join(stateRoot, r.Name))
+			if e != nil {
+				return e
+			}
+			if e = p.renewRouteWithCallback(r.Reverse); e != nil {
+				return e
+			}
+			defer p.call(selection{Mode: "pause"})
+			test = func(name string, t byte) (sample, error) {
+				return testSNI(p, r.Wire, name, root, r.Reverse, t)
+			}
 		}
 	}
 	speed := true

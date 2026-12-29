@@ -67,9 +67,15 @@ func validRenew(s string) bool {
 	return e == nil && len(b) == 32
 }
 func (p *pair) renewRoute() error {
+	return p.renewRouteWithCallback(true)
+}
+func (p *pair) renewRouteWithCallback(allowCallback bool) error {
+	if !allowCallback {
+		p.back = false
+	}
 	var reply response
 	e := p.rpc(selection{Mode: "retest"}, &reply)
-	if e != nil && !p.back && !p.viaCF && p.Iran != "" {
+	if e != nil && allowCallback && !p.back && !p.viaCF && p.Iran != "" {
 		p.back = true
 		e = p.rpc(selection{Mode: "retest"}, &reply)
 	}

@@ -120,7 +120,7 @@ var foreignNames = []string{"play.google.com", "www.microsoft.com", "www.apple.c
 var iranNames = []string{"www.digikala.com", "myket.ir", "divar.ir", "www.aparat.com"}
 
 func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
-	if prior != nil && !p.light && p.profile != "Guard" {
+	if !p.light && (prior != nil && p.profile != "Guard" || p.profile == "Full") {
 		if p.profile == "Quick" {
 			p.profile = "16quick"
 		} else {
@@ -406,8 +406,10 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	} else {
 		fmt.Println("  Full speed / multiple port trials / tests share bandwidth and may consume many GiB")
 	}
-	if !p.light && p.profile != "Guard" {
-		fmt.Println("  Top 3: 16-stream confirmation. Table ranks single streams; D shows capacity.")
+	if p.profile == "Full" && !p.light {
+		fmt.Println("  16 streams per protocol / top 3 measured again")
+	} else if !p.light && p.profile != "Guard" {
+		fmt.Println("  Top 3: 16-stream confirmation. D shows capacity.")
 	}
 	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light, (p.profile == "Quick"))
 	p.call(selection{Mode: "pause"})

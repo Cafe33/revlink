@@ -110,3 +110,22 @@ func TestSingleMember524(t *testing.T) {
 		t.Fatal(string(b))
 	}
 }
+
+func TestSavedDirectMemberSelection(t *testing.T) {
+	root := t.TempDir()
+	group := groupConfig{Entries: []startData{
+		{Mode: "https", Args: []string{"direct-client", "--connect", "127.0.0.1:10001"}},
+		{Mode: "https", Args: []string{"direct-client", "--connect", "127.0.0.1:10002"}},
+		{Mode: "https", Args: []string{"portal", "--link", "127.0.0.1:10003"}},
+	}}
+	if err := persist(filepath.Join(root, "routes.json"), group); err != nil {
+		t.Fatal(err)
+	}
+	member, err := savedDirectMember(root, 1, "https")
+	if err != nil || memberFlag(member, "--connect") != "127.0.0.1:10002" {
+		t.Fatalf("member=%v err=%v", member, err)
+	}
+	if _, err = savedDirectMember(root, 2, "https"); err == nil {
+		t.Fatal("reverse entry accepted")
+	}
+}

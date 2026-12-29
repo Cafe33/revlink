@@ -1,4 +1,12 @@
-# RevLink 4.5.26 | Linux
+# RevLink 4.5.27 | Linux
+
+On a direct balancer member with live SNI editing, the SNI test connects to that member's existing endpoint using its saved credentials. It does not negotiate a reverse callback. Other direct SNI tests require an outbound control connection and also skip callback. Reverse SNI testing keeps its existing behavior.
+
+Removing a managed tunnel waits for systemd to stop it before removing its unit, managed restart-policy drop-in and saved state. A port owned by another service remains assigned to that service.
+
+Full is the default benchmark profile. It uses 16 streams for protocol capacity tests and can consume substantial bandwidth. Quick and Light profiles remain available.
+
+## RevLink 4.5.26
 
 On Iran, open the stopped or failed balancer and use **b** to replace the active managed entry with the same customer TCP ports. A configured direct member must pass an authenticated probe before the handover. During the handover, only the matching active entry is paused. If the replacement fails, RevLink stops it and starts the previous entry. The replacement inherits the old entry's boot setting. Both TCP ports remain assigned to the selected entry. A short reconnect is expected.
 

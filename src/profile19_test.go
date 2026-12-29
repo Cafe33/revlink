@@ -24,16 +24,16 @@ func TestProfile19(t *testing.T) {
 		t.Fatal("consumed input")
 	}
 	p.profile = m.testProfile()
-	if p.ticks(20) != 4 || p.ticks(10) != 4 || p.ticks(0) != 0 {
+	if p.ticks(20) != 20 || p.ticks(10) != 10 || p.ticks(0) != 0 {
 		t.Fatal(p.profile)
 	}
 	m.toggleProfile()
 	p.profile = m.testProfile()
-	if p.ticks(20) != 20 || p.ticks(10) != 10 {
+	if p.ticks(20) != 4 || p.ticks(10) != 4 {
 		t.Fatal(p.profile)
 	}
 	m.toggleProfile()
-	if m.testProfile() != "Quick" {
+	if m.testProfile() != "Full" {
 		t.Fatal(m.profile)
 	}
 	old := tty

@@ -7,9 +7,9 @@ if (( EUID != 0 )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v4526-linux-amd64'; sha256='75cc849b58a1a1e3020e74d0d5afc12aafd3b5d7f5de7ff8f413b3810e9c4748' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v4526-linux-arm64'; sha256='c4f7d6330025566393dfd353eed2212253adc5f3343bcb08fcff442de6588ffc' ;;
-  Linux/armv7l) binary='revlink-v4526-linux-armv7'; sha256='8b6087e6e82a044e619a0ed6d9c3f8a3a03a987b717832a579723c175e707ebc' ;;
+  Linux/x86_64) binary='revlink-v4527-linux-amd64'; sha256='1abe3d797daadc4e96572558a27acca4f7ee13c1ff7b99e2b07d7864aabf81bf' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v4527-linux-arm64'; sha256='f3e50bb95eb3f44cdb8991dbb32e78d67be2ec8cd94ea84f897bf1ef199251a0' ;;
+  Linux/armv7l) binary='revlink-v4527-linux-armv7'; sha256='bc0df4dc3b0abf9b372d3cfa865f35c3675a2875aaf76271490ca0eb836b6b2f' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -31,7 +31,7 @@ command -v ip >/dev/null || echo 'GRE needs iproute2.'
 command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 actual=$("$staged" version)
-[[ "$actual" == 'RevLink v4.5.26' ]] || { echo "Version mismatch" >&2; exit 1; }
+[[ "$actual" == 'RevLink v4.5.27' ]] || { echo "Version mismatch" >&2; exit 1; }
 target="$directory/revlink"
 command -v flock >/dev/null || { echo 'Install util-linux for flock' >&2; exit 1; }
 exec 9>"$directory/.upgrade.lock"
@@ -111,7 +111,7 @@ fi
 echo "Managed services refreshed: ${#touched[@]}"
 
 
-printf '\nInstalled RevLink v4.5.26 for %s.\n' "$(uname -m)"
+printf '\nInstalled RevLink v4.5.27 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi

@@ -37,7 +37,7 @@ func (m *menuReader) testProfile() string {
 	case "sustain":
 		return "Sustained"
 	}
-	return "Quick"
+	return "Full"
 }
 func (m *menuReader) toggleProfile() {
 	if m.testProfile() == "Quick" {

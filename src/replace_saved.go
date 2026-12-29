@@ -10,6 +10,39 @@ import (
 	"time"
 )
 
+func savedDirectMember(root string, index int, mode string) (startData, error) {
+	var group groupConfig
+	if err := json.Unmarshal([]byte(readText(filepath.Join(root, "routes.json"))), &group); err != nil {
+		return startData{}, err
+	}
+	if index < 0 || index >= len(group.Entries) {
+		return startData{}, errors.New("member changed, refresh")
+	}
+	entry := group.Entries[index]
+	if entry.Mode != mode || len(entry.Args) < 2 || entry.Args[0] != "direct-client" {
+		return startData{}, errors.New("member changed, refresh")
+	}
+	return entry, nil
+}
+
+func memberFlag(entry startData, flag string) string {
+	for i, arg := range entry.Args {
+		if arg == flag && i+1 < len(entry.Args) {
+			return entry.Args[i+1]
+		}
+	}
+	return ""
+}
+
+func measureSavedMember(ctx context.Context, entry startData, name string, ticks byte) (sample, error) {
+	dir := memberFlag(entry, "--dir")
+	token, err := loadToken(filepath.Join(dir, "token"))
+	if err != nil {
+		return sample{}, err
+	}
+	return measure(ctx, entry.Mode, memberFlag(entry, "--connect"), name, readText(filepath.Join(dir, "pin.txt")), token, ticks)
+}
+
 // Probe the configured transport with its saved credentials and the remote
 // benchmark target. Do not bind a customer port during this check.
 func probeSavedDirect(root string) error {
@@ -22,18 +55,8 @@ func probeSavedDirect(root string) error {
 		if len(entry.Args) == 0 || entry.Args[0] != "direct-client" {
 			continue
 		}
-		flags := map[string]string{}
-		for i, a := range entry.Args[:len(entry.Args)-1] {
-			flags[a] = entry.Args[i+1]
-		}
-		dir := flags["--dir"]
-		token, err := loadToken(filepath.Join(dir, "token"))
-		if err != nil {
-			failures = errors.Join(failures, err)
-			continue
-		}
 		ctx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
-		result, err := measure(ctx, entry.Mode, flags["--connect"], flags["--sni"], readText(filepath.Join(dir, "pin.txt")), token, 0)
+		result, err := measureSavedMember(ctx, entry, memberFlag(entry, "--sni"), 0)
 		cancel()
 		if err == nil {
 			fmt.Printf("  %s preflight OK / %.1f ms\\n", label(entry.Mode), result.RTT)
