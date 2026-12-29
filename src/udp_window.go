@@ -13,6 +13,8 @@ type pacedKCP struct {
 	mu               sync.Mutex
 	win, base, bytes int
 	last             time.Time
+	bulk             bool
+	inflated         int
 }
 
 const udpStart = 64
@@ -88,6 +90,13 @@ func (p *pacedKCP) Write(b []byte) (int, error) {
 		p.last = start
 		p.win = udpStart
 	}
+	// Batch bulk segments within KCP's flush interval. Interactive writes
+	// go out immediately, including when a bulk transfer changes phases.
+	bulk := len(b) >= 16<<10 && p.win >= udpStart
+	if bulk != p.bulk {
+		p.SetWriteDelay(bulk)
+		p.bulk = bulk
+	}
 	n, e := p.UDPSession.Write(b)
 	p.bytes += n
 	now := time.Now()
@@ -105,13 +114,19 @@ func (p *pacedKCP) Write(b []byte) (int, error) {
 		p.base++
 	}
 	next := p.win
+	if rtt > p.base+max(8, p.base/4) {
+		p.inflated++
+	} else {
+		p.inflated = 0
+	}
 	switch {
 	case now.Sub(p.last) > max(time.Second, 4*time.Duration(rtt)*time.Millisecond) && p.bytes < 65536:
 		next = udpStart
 		p.base = rtt
-	case rtt > p.base+max(8, p.base/4) || now.Sub(start) > time.Duration(2*rtt+10)*time.Millisecond:
+		p.inflated = 0
+	case p.inflated >= 2 || now.Sub(start) > time.Duration(2*rtt+10)*time.Millisecond:
 		next = max(16, p.win*3/4)
-	case p.bytes >= p.win*650:
+	case p.inflated == 0 && p.bytes >= p.win*650:
 		next = min(udpMax, p.win+max(4, p.win/3))
 	}
 	if next != p.win {

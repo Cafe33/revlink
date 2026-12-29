@@ -1,4 +1,4 @@
-# RevLink 4.5.32 | Linux
+# RevLink 4.5.33 | Linux
 
 On hosts with RevLink installed, the GitHub one-line installer opens the existing menu. Press **u** in the menu to request an upgrade. Running the local package installer explicitly installs its bundled version.
 

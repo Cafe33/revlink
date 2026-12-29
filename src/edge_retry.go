@@ -32,8 +32,17 @@ func edgeResponse(r *http.Response, path, protocol string) error {
 			text += " Possible causes: " + protocol + " disabled, access policy, WAF or origin denial."
 		}
 		text += " Check Network > " + protocol + " and Security Events by Ray ID. Exact rule unavailable from status alone."
-	} else if r.StatusCode == 200 {
-		text += " / invalid relay response"
+	} else {
+		switch r.StatusCode {
+		case 200:
+			text += " / invalid relay response"
+		case 429:
+			text += " / rate limited; check rate-limit events for this hostname"
+		case 521, 522, 523, 524:
+			text += " / origin connectivity; verify the origin DNS target, listener on the selected port and firewall"
+		case 525, 526:
+			text += " / origin TLS; check origin certificate and Cloudflare SSL/TLS mode"
+		}
 	}
 	return &edgeStatus{r.StatusCode, text}
 }
@@ -134,6 +143,12 @@ func tryEdges(ctx context.Context, ips []string, first int, run edgeTry) (net.Co
 	}
 	return nil, last
 }
+
+type fallbackEdge struct {
+	ip     string
+	dialer *linkDialer
+}
+
 func (d *linkDialer) edgeDial(ctx context.Context, addr string) (net.Conn, error) {
 	ips := d.pick.IPs
 	if len(ips) == 0 {
@@ -148,23 +163,31 @@ func (d *linkDialer) edgeDial(ctx context.Context, addr string) (net.Conn, error
 	}
 	first := int(d.edgeStart.Load()) % len(ips)
 	return tryEdges(ctx, ips, first, func(cx context.Context, ip string) (net.Conn, error) {
+		fallback := d.edgeFallback.Load()
 		if ip == "" {
+			if fallback != nil && fallback.ip == ips[first] {
+				return fallback.dialer.dialExtra(cx, addr)
+			}
 			return d.dialExtra(cx, addr)
 		}
-		// Separate transport: never reuse a pooled H2 connection to the failed IP.
-		child := &linkDialer{mode: d.mode, edgeHost: d.edgeHost, edgePort: d.edgePort, pairing: d.pairing, tcp: d.tcp, pick: edgeChoice{IPs: []string{ip}, ECH: d.pick.ECH}}
-
+		if fallback != nil && fallback.ip == ip {
+			return fallback.dialer.dialExtra(cx, addr)
+		}
+		// Isolate the retry from pooled connections to the failed address.
+		child := &linkDialer{
+			mode: d.mode, routeID: d.routeID, edgeHost: d.edgeHost,
+			edgePort: d.edgePort, pairing: d.pairing, tcp: d.tcp,
+			pick: edgeChoice{IPs: []string{ip}, ECH: d.pick.ECH},
+		}
 		child.prepareWeb(context.Background())
 		conn, err := child.dialExtra(cx, addr)
-		defer func() {
-			for _, rt := range child.h2 {
-				rt.(*http.Transport).CloseIdleConnections()
-			}
-		}()
 		if err != nil {
+			child.closeIdleWeb()
 			return nil, err
 		}
-		// Keep the concrete TLS connection for the inner protocol.
+		if old := d.edgeFallback.Swap(&fallbackEdge{ip, child}); old != nil {
+			old.dialer.closeIdleWeb()
+		}
 		for i, v := range ips {
 			if v == ip {
 				d.edgeStart.Store(uint32(i))
@@ -173,4 +196,10 @@ func (d *linkDialer) edgeDial(ctx context.Context, addr string) (net.Conn, error
 		}
 		return conn, nil
 	})
+}
+
+func (d *linkDialer) closeIdleWeb() {
+	for _, rt := range d.h2 {
+		rt.(*http.Transport).CloseIdleConnections()
+	}
 }

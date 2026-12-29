@@ -253,12 +253,14 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	orderRows(final)
 	return final, notes
 }
+
 // Rank eligible ports with short probes, then measure the selected port at full load.
+const cloudScoutTicks byte = 4
+
 func testCloudPorts(mode string, prior *sample, reverse bool, ticks byte, try func(int, byte) (sample, error)) (sample, error) {
-	const scoutTicks = 4
-	if prior == nil && ticks > scoutTicks && ticks != liteTick && (reverse || mode != "cf-grpc") {
+	if prior == nil && ticks > cloudScoutTicks && ticks != liteTick && (reverse || mode != "cf-grpc") {
 		scout, err := scanCloud(mode, nil, reverse, func(port int) (sample, error) {
-			return try(port, scoutTicks)
+			return try(port, cloudScoutTicks)
 		})
 		if err != nil {
 			return sample{}, err

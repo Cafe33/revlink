@@ -45,6 +45,7 @@ type activeKey struct{}
 type selection struct {
 	MemberMode     string `json:",omitempty"`
 	Capacity       bool   `json:",omitempty"`
+	CloudScout     bool   `json:",omitempty"`
 	Callback       bool   `json:",omitempty"`
 	Renew          string `json:",omitempty"`
 	DataBase       int    `json:",omitempty"`

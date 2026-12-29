@@ -138,14 +138,15 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 }
 
 type linkDialer struct {
-	routeID     string
-	pick        edgeChoice
-	preferred   []string
-	edgeStart   atomic.Uint32
-	edgeConnect func(context.Context, string, string) (net.Conn, error)
-	edgeHost    string
-	edgePort    string
-	pairing     bool
+	routeID      string
+	pick         edgeChoice
+	preferred    []string
+	edgeStart    atomic.Uint32
+	edgeFallback atomic.Pointer[fallbackEdge]
+	edgeConnect  func(context.Context, string, string) (net.Conn, error)
+	edgeHost     string
+	edgePort     string
+	pairing      bool
 
 	real *realParams
 	icmp *icmpClient

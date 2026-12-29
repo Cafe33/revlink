@@ -397,7 +397,7 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 		inner, handshakeFn = u, u.HandshakeContext
 	}
 	go func() { handshake <- handshakeFn(deadline) }()
-	tr := d.h2[d.next.Add(1)%uint64(len(d.h2))]
+	tr := d.h2[(d.next.Add(1)-1)%uint64(len(d.h2))]
 	resp, e := tr.RoundTrip(req)
 	if e != nil {
 		cleanup()
@@ -528,6 +528,13 @@ func h2Settings() *http.HTTP2Config {
 	return &http.HTTP2Config{MaxReceiveBufferPerStream: stream, MaxReceiveBufferPerConnection: conn, MaxReadFrameSize: 128 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
 }
 func (d *linkDialer) prepareWeb(ctx context.Context) {
+	if ctx.Done() != nil {
+		context.AfterFunc(ctx, func() {
+			if fallback := d.edgeFallback.Load(); fallback != nil {
+				fallback.dialer.closeIdleWeb()
+			}
+		})
+	}
 	if d.mode != "https" && d.mode != "h2c" && d.mode != "grpc" && d.mode != "cf-grpc" {
 		return
 	}

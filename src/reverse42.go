@@ -59,6 +59,14 @@ func (p pair) launch(ctx context.Context, s selection, root, host string) (*live
 	go func() { e := <-inner.done; cleanup(); wrapped.done <- e }()
 	return wrapped, nil
 }
+
+func reverseCloudHandshakeWait(s selection) time.Duration {
+	if s.CloudScout {
+		return 6 * time.Second
+	}
+	return 18 * time.Second
+}
+
 func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*live, error) {
 	if len(s.Pin) != 64 || s.Peer == "" {
 		return nil, errors.New("missing Iran pin or peer")
@@ -100,13 +108,18 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 	if probe && cloudMode(s.Mode) {
 		ready = make(chan error, 1)
 		ctx = context.WithValue(ctx, reverseReadyKey{}, ready)
-		wait = 18 * time.Second
+		wait = reverseCloudHandshakeWait(s)
 	}
 	run := &live{stop, make(chan error, 1)}
 	go func() {
 		run.done <- bridge(ctx, []string{"--connect", addr, "--dir", filepath.Join(root, "keys"), "--ports", ports, "--sni", s.SNI, "--transport", s.Mode, "--pool", pool})
 	}()
+	timer := time.NewTimer(wait)
+	defer timer.Stop()
 	select {
+	case <-ctx.Done():
+		run.close()
+		return nil, ctx.Err()
 	case e := <-run.done:
 		stop()
 		if e == nil {
@@ -119,10 +132,10 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 			return nil, err
 		}
 		return run, nil
-	case <-time.After(wait):
+	case <-timer.C:
 		if ready != nil {
 			run.close()
-			return nil, errors.New("reverse Cloudflare handshake timed out")
+			return nil, fmt.Errorf("reverse Cloudflare handshake timed out after %s", wait)
 		}
 		return run, nil
 	}
@@ -199,7 +212,12 @@ func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks by
 		}
 		time.Sleep(25 * time.Millisecond)
 	}
-	s := selection{Capacity: ticks == 71 || ticks == 72, Mode: mode, Edge: edge, Reverse: true, SNI: name, Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token"))}
+	s := selection{
+		Capacity:   ticks == 71 || ticks == 72,
+		CloudScout: edge > 0 && (ticks == cloudScoutTicks || ticks == liteTick),
+		Mode:       mode, Edge: edge, Reverse: true, SNI: name,
+		Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token")),
+	}
 	if e := p.call(s); e != nil {
 		return r, e
 	}
