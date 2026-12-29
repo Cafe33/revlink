@@ -146,3 +146,18 @@ func TestRouteControls(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestSavedReplacementRollback(t *testing.T) {
+	var calls []string
+	err := swapRoute("active.service", true, func(args ...string) error {
+		calls = append(calls, strings.Join(args, " "))
+		return nil
+	}, func(next *string) error {
+		*next = "replacement.service"
+		return errors.New("replacement probe failed")
+	})
+	want := "stop active.service|disable --now replacement.service|enable active.service|start active.service|is-active --quiet active.service"
+	if err == nil || strings.Join(calls, "|") != want {
+		t.Fatalf("err=%v calls=%v", err, calls)
+	}
+}

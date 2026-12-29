@@ -1,4 +1,8 @@
-# RevLink 4.5.25 | Linux
+# RevLink 4.5.26 | Linux
+
+On Iran, open the stopped or failed balancer and use **b** to replace the active managed entry with the same customer TCP ports. A configured direct member must pass an authenticated probe before the handover. During the handover, only the matching active entry is paused. If the replacement fails, RevLink stops it and starts the previous entry. The replacement inherits the old entry's boot setting. Both TCP ports remain assigned to the selected entry. A short reconnect is expected.
+
+## RevLink 4.5.25
 
 On Iran, **Test & replace active tunnel** evaluates candidate routes before handing over the existing customer ports. The replacement must pass the tunnel probe and service checks before the change is confirmed. On failure, RevLink stops the replacement and starts the previous service again. The handover can briefly interrupt connections.
 
