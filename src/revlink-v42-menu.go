@@ -108,7 +108,7 @@ func runMenu() error {
 }
 func classicMenu(m *menuReader) error {
 	for {
-		action, err := m.choice("RevLink v4.5.30 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
+		action, err := m.choice("RevLink v4.5.31 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -228,7 +228,7 @@ func installUnit(item record, args []string) error {
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.5.30 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+	body := "[Unit]\nDescription=RevLink v4.5.31 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
 		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\nRestartPreventExitStatus=98\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if len(args) > 0 && (item.Role == "portal" && args[0] == "agent" || item.Role == "bridge" && item.Entry) {
@@ -279,23 +279,34 @@ func recordsFrom(root string) ([]record, error) {
 		if !entry.IsDir() || !unitID.MatchString(entry.Name()) {
 			continue
 		}
-		raw, err := os.ReadFile(filepath.Join(root, entry.Name(), "meta.json"))
+		item, err := readRecord(root, entry.Name())
 		if errors.Is(err, os.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		var item record
-		if err = json.Unmarshal(raw, &item); err != nil {
-			return nil, err
-		}
-		if item.Name != entry.Name() {
-			return nil, errors.New("unit name does not match stored record")
-		}
 		items = append(items, withCurrentPorts(item))
 	}
 	return items, nil
+}
+
+func readRecord(root, name string) (record, error) {
+	var item record
+	if !unitID.MatchString(name) {
+		return item, errors.New("invalid unit name")
+	}
+	raw, err := os.ReadFile(filepath.Join(root, name, "meta.json"))
+	if err != nil {
+		return item, err
+	}
+	if err := json.Unmarshal(raw, &item); err != nil {
+		return item, err
+	}
+	if item.Name != name {
+		return item, errors.New("unit name does not match stored record")
+	}
+	return item, nil
 }
 
 func serviceStatus(unit string) string {

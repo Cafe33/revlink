@@ -34,7 +34,7 @@ func (m *menuReader) confirmRoute(r record, s sample) (bool, error) {
 	}
 	fmt.Println("  Keep ports " + cleanPanel(strings.TrimPrefix(r.Kind, "Iran ")))
 	if !demo {
-		fmt.Println(gold("  Sessions reconnect. Old Iran unit stays disabled on success."))
+		fmt.Println(gold("  Sessions reconnect. The old Iran entry is removed after activation."))
 	}
 	ans, e := m.read("  [1] Apply   [0] Cancel   > ")
 	return ans == "1" && e == nil, e
@@ -76,7 +76,7 @@ func (m *menuReader) retest(r record) error {
 	}
 	return m.applyRoute(r, p, s)
 }
-func (m *menuReader) applyRoute(r record, p pair, s sample) error {
+func (m *menuReader) applyRoute(r record, p pair, s sample, replacement ...*string) error {
 	ports, e := replacementPorts(r)
 	if e != nil {
 		return e
@@ -95,7 +95,7 @@ func (m *menuReader) applyRoute(r record, p pair, s sample) error {
 	if old.state != "active" {
 		return errors.New("state changed, cancelled")
 	}
-	return swapRoute(r.Name+".service", old.boot == "enabled", system, func(next *string) error {
+	next, err := replaceRoute(r.Name, old.boot == "enabled", system, removeUnit, func(next *string) error {
 		if len(s.Picks) > 0 {
 			e = installGroup(p, s.Picks, ports, next)
 		} else {
@@ -112,7 +112,28 @@ func (m *menuReader) applyRoute(r record, p pair, s sample) error {
 		}
 		return err
 	})
+	if len(replacement) > 0 {
+		*replacement[0] = next
+	}
+	return err
 }
+
+func replaceRoute(old string, boot bool, ctl func(...string) error, remove func(string) error, start func(*string) error, finish func() error) (string, error) {
+	var next string
+	err := swapRoute(old+".service", boot, ctl, func(unit *string) error {
+		err := start(unit)
+		next = *unit
+		return err
+	}, finish)
+	if err != nil {
+		return "", err
+	}
+	if err := remove(old); err != nil {
+		return strings.TrimSuffix(next, ".service"), fmt.Errorf("replacement %s is active; old entry cleanup failed: %w", next, err)
+	}
+	return strings.TrimSuffix(next, ".service"), nil
+}
+
 func swapRoute(old string, boot bool, ctl func(...string) error, start func(*string) error, finish ...func() error) error {
 	if e := ctl("stop", old); e != nil {
 		return e

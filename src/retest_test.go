@@ -182,3 +182,35 @@ func TestMemberLookup528(t *testing.T) {
 		t.Fatal("wrong protocol selected")
 	}
 }
+
+func TestRetestRemovesOldUnitOnlyAfterConfirmedReplacement(t *testing.T) {
+	old, next := "old", "new.service"
+	for _, failFinish := range []bool{false, true} {
+		var calls []string
+		ctl := func(args ...string) error {
+			calls = append(calls, strings.Join(args, " "))
+			return nil
+		}
+		got, err := replaceRoute(old, true, ctl, func(name string) error {
+			calls = append(calls, "remove "+name)
+			return nil
+		}, func(unit *string) error {
+			*unit = next
+			return nil
+		}, func() error {
+			calls = append(calls, "confirm "+next)
+			if failFinish {
+				return errors.New("confirmation failed")
+			}
+			return nil
+		})
+		joined := strings.Join(calls, "\n")
+		if failFinish {
+			if err == nil || got != "" || strings.Contains(joined, "remove ") || !strings.Contains(joined, "start old.service") {
+				t.Fatalf("rollback: replacement=%q error=%v calls=%v", got, err, calls)
+			}
+		} else if err != nil || got != "new" || !strings.HasSuffix(joined, "confirm new.service\nremove old") {
+			t.Fatalf("replacement=%q error=%v calls=%v", got, err, calls)
+		}
+	}
+}

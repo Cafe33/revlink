@@ -95,3 +95,28 @@ func TestCustomOnly524(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestPanelReadsSavedBalancerSNI(t *testing.T) {
+	root := t.TempDir()
+	r := record{Name: "test-balancer", Wire: "balance"}
+	dir := filepath.Join(root, r.Name)
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg := groupConfig{Entries: []startData{
+		{Mode: "https", Args: []string{"direct-client", "--sni", ""}},
+		{Mode: "tcp", Args: []string{"direct-client", "--sni", ""}},
+	}}
+	if err := persist(filepath.Join(dir, "routes.json"), cfg); err != nil {
+		t.Fatal(err)
+	}
+	if got := panelSNI(root, r); got != "No SNI" {
+		t.Fatalf("before save: %q", got)
+	}
+	if err := saveMemberName(filepath.Join(dir, "k1"), "tcp", "example.org"); err != nil {
+		t.Fatal(err)
+	}
+	if got := panelSNI(root, r); got != "2: example.org" {
+		t.Fatalf("after save: %q", got)
+	}
+}

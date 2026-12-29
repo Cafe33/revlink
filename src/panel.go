@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -121,7 +122,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.30"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.31"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -166,6 +167,26 @@ func panelHome(rows []panelRow) {
 func panelPair(a, b string) {
 	fmt.Printf("  %s%s\n", panelKey(a[:1], fmt.Sprintf("%-31s", a[1:])), panelKey(b[:1], b[1:]))
 }
+func panelSNI(root string, r record) string {
+	if r.Wire != "balance" {
+		return sniLabel(r.Hostname)
+	}
+	members, err := sniMembers(filepath.Join(root, r.Name))
+	if err != nil {
+		return "Unavailable"
+	}
+	var names []string
+	for i, member := range members {
+		if member.Name != "" {
+			names = append(names, fmt.Sprintf("%d: %s", i+1, cleanPanel(member.Name)))
+		}
+	}
+	if len(names) == 0 {
+		return sniLabel("")
+	}
+	return strings.Join(names, "\n")
+}
+
 func panelDetail(p panelRow) {
 	panelStart()
 	fmt.Printf("  %s  %s   %s\n", paint("1;97", p.short), panelState(p.state), clipPanel(p.rec.Name, 45))
@@ -202,7 +223,11 @@ func panelDetail(p panelRow) {
 	}
 	if p.rec.Entry && p.state == "active" {
 		if validMode(p.rec.Wire) || p.rec.Wire == "balance" {
-			fmt.Println("  " + panelKey("h", "SNI settings") + "                      " + muted(sniLabel(p.rec.Hostname)))
+			names := strings.Split(panelSNI(stateRoot, p.rec), "\n")
+			fmt.Println("  " + panelKey("h", "SNI settings") + "                      " + muted(names[0]))
+			for _, name := range names[1:] {
+				fmt.Printf("  %38s%s\n", "", muted(name))
+			}
 		}
 		fmt.Println("  " + panelKey("t", "Test & replace active tunnel") + "          " + muted("Keep customer ports"))
 		fmt.Println("  " + panelKey("f", "Recover with fresh Kharej code"))
@@ -255,7 +280,18 @@ func (m *menuReader) inspectPanel(r record) error {
 				e = errors.New("start the tunnel first")
 				break
 			}
-			return m.sniMenu(r, false)
+			var next string
+			e = m.sniMenu(r, false, &next)
+			if next != "" {
+				updated, err := readRecord(stateRoot, next)
+				if err != nil {
+					return errors.Join(e, err)
+				}
+				r = updated
+			}
+			if e == nil {
+				continue
+			}
 		case "t":
 			if !r.Entry {
 				e = m.kharejCode(r)

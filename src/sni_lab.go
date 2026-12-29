@@ -98,7 +98,7 @@ func sniTable(r record, rows []sniResult, fast, local bool) {
 		fmt.Println(gold("  Local ranking only. Repeat on the real link before selecting."))
 	}
 }
-func (m *menuReader) sniMenu(r record, local bool) error {
+func (m *menuReader) sniMenu(r record, local bool, replacement ...*string) error {
 	orig := r
 	if !r.Entry {
 		return errors.New("select an Iran tunnel")
@@ -346,9 +346,9 @@ func (m *menuReader) sniMenu(r record, local bool) error {
 			}
 			fmt.Printf("  Only member %d changes SNI. Coordinated update reconnects the balancer.\n", idx+1)
 			members[idx].Name = pick.host
-			return m.applyRoute(orig, p, sample{Picks: members})
+			return m.applyRoute(orig, p, sample{Picks: members}, replacement...)
 		}
-		return m.applyRoute(orig, p, pick.s)
+		return m.applyRoute(orig, p, pick.s, replacement...)
 	}
 }
 
