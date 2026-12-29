@@ -1,0 +1,35 @@
+name: Linux tunnel removal
+on:
+  push:
+    branches: [main, verify/revlink-v4.5.30]
+    tags: [v4.5.30]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  removal:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sha256sum --check SHA256SUMS
+      - run: |
+          chmod +x revlink-v4530-linux-amd64
+          sudo python3 .github/scripts/test-managed-removal.py ./revlink-v4530-linux-amd64
+  release:
+    if: github.ref == 'refs/tags/v4.5.30'
+    needs: removal
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish Linux ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir package
+          cp install-local.sh README.md THIRD-PARTY.txt revlink-v4530-linux-* package/
+          (cd package && sha256sum * > SHA256SUMS && zip -q ../revlink-v4.5.30.zip *)
+          gh release create v4.5.30 revlink-v4.5.30.zip --verify-tag --title 'RevLink 4.5.30' --notes 'Single-row dashboard and verified managed tunnel removal on Linux.'

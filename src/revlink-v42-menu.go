@@ -108,7 +108,7 @@ func runMenu() error {
 }
 func classicMenu(m *menuReader) error {
 	for {
-		action, err := m.choice("RevLink v4.5.29 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
+		action, err := m.choice("RevLink v4.5.30 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -228,7 +228,7 @@ func installUnit(item record, args []string) error {
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.5.29 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+	body := "[Unit]\nDescription=RevLink v4.5.30 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
 		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\nRestartPreventExitStatus=98\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if len(args) > 0 && (item.Role == "portal" && args[0] == "agent" || item.Role == "bridge" && item.Entry) {
@@ -347,17 +347,28 @@ func removeUnit(name string) error {
 		return errors.New("invalid unit name")
 	}
 	unit := name + ".service"
-	if err := system("stop", unit); err != nil {
-		return err
-	}
+	path := filepath.Join(unitRoot, unit)
+	stopErr := system("stop", unit)
 	status := serviceStatus(unit)
 	if status != "inactive" && status != "failed" {
-		return fmt.Errorf("cannot remove %s: service is %s", unit, status)
+		// A previous attempt may have removed the unit file before finishing.
+		loadState, err := command("systemctl", "show", "-p", "LoadState", "--value", unit)
+		if err != nil || loadState != "not-found" {
+			return errors.Join(fmt.Errorf("cannot remove %s: service is %s", unit, status), stopErr)
+		}
 	}
-	if err := system("disable", unit); err != nil {
+	if _, err := os.Stat(path); err == nil {
+		if err := system("disable", unit); err != nil {
+			return err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		return err
 	}
-	path := filepath.Join(unitRoot, unit)
+	// Retry any rules left behind by a crash or a failed stop hook while
+	// the tunnel's ownership records are still available.
+	if err := cleanRules(filepath.Join(stateRoot, name)); err != nil {
+		return fmt.Errorf("service stopped but firewall cleanup failed for %s: %w", unit, err)
+	}
 	dropin := filepath.Join(path+".d", "45-revlink-port-conflict.conf")
 	if err := os.Remove(dropin); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err

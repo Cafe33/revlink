@@ -1,4 +1,6 @@
-# RevLink 4.5.29 | Linux
+# RevLink 4.5.30 | Linux
+
+The dashboard shows each tunnel's number, peer and customer ports on one row. Deleting a tunnel stops its service, removes its managed configuration and refreshes the list. Its listeners are released as the service stops.
 
 The installer also attempts to start failed and inactive boot-enabled managed units, including manually stopped enabled units. Disabled units are skipped for recovery. Set REVLINK_RECOVER=0 to skip recovery. Active units reconnect during binary upgrades. Recovery checks process status, not end-to-end traffic.
 

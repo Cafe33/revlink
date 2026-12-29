@@ -36,6 +36,23 @@ func demoPanelRows() []panelRow {
 func panelPreview() error {
 	demo = true
 	list := demoPanelRows()
+	if len(os.Args) > 2 && os.Args[2] == "list" {
+		for i := 7; i <= 16; i++ {
+			r := record{
+				Name:      fmt.Sprintf("revlink-v42-bridge-%012x", i),
+				Kind:      fmt.Sprintf("Iran %d", 6000+i),
+				Transport: "Balancer",
+				Endpoint:  fmt.Sprintf("198.51.100.%d:%d", i, 31000+i),
+				Entry:     true,
+			}
+			p := panelData(r, "ActiveState=active UnitFileState=enabled", "")
+			if i == 8 || i == 13 || i == 15 {
+				p.state = "inactive"
+				p.boot = "disabled"
+			}
+			list = append(list, p)
+		}
+	}
 	sc := bufio.NewScanner(os.Stdin)
 	i := 0
 	m := &menuReader{input: sc}
@@ -71,6 +88,17 @@ func panelPreview() error {
 		if s == "q" || s == "0" && i == 0 {
 			return nil
 		}
+		if s == "x" && i > 0 {
+			answer, err := m.read("  Type delete to confirm " + list[i-1].rec.Name + ".service or Enter to cancel: ")
+			if err != nil {
+				return nil
+			}
+			if answer == "delete" {
+				list = append(list[:i-1], list[i:]...)
+				i = 0
+			}
+			continue
+		}
 		if s == "h" && i > 0 {
 			if e := m.sniMenu(list[i-1].rec, true); e != nil {
 				return e
@@ -101,6 +129,6 @@ func panelPreview() error {
 			i = n
 			continue
 		}
-		fmt.Println("  Preview only. Use 1-" + strconv.Itoa(len(list)) + ", t, 0 or q.")
+		fmt.Println("  Preview only. Enter a tunnel number, or use t, x, 0 or q.")
 	}
 }

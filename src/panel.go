@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.29"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.30"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -139,18 +139,22 @@ func panelHome(rows []panelRow) {
 		}
 	}
 	fmt.Printf("  %-41s %s\n\n", "Tunnels", lime(fmt.Sprintf("%d online", up))+muted(fmt.Sprintf("   /   %d total", len(rows))))
-	pad := func(s string, n int) string {
-		s = clipPanel(s, n)
-		for len(s) < n {
-			s += " "
-		}
-		return s
-	}
-	fmt.Println(muted("  " + pad("ID", 4) + "  " + pad("NAME", 9) + "  " + pad("ROLE", 7) + "  " + pad("ROUTE", 17) + "  " + pad("STATE", 11) + "  " + pad("LIVE", 4) + "  " + "RAM MiB"))
+	idWidth := len(tunnelNumber(len(rows)))
+	const portsWidth, peerWidth, routeWidth, roleWidth = 17, 22, 16, 6
+	fmt.Printf("%s\n", muted(fmt.Sprintf("  %-*s %-*s %-*s %-*s %-*s %s",
+		idWidth, "#", portsWidth, "PORTS", peerWidth, "PEER", routeWidth, "ROUTE", roleWidth, "ROLE", "STATE")))
+	barPanel()
 	for i, p := range rows {
-		fmt.Println("  " + aqua(tunnelNumber(i+1)) + "  " + pad(p.short, 9) + "  " + pad(p.role, 7) + "  " + pad(p.route, 17) + "  " + panelState(p.state) + "  " + pad(p.streams, 4) + "  " + clipPanel(p.mem, 9))
 		endpoint := strings.TrimPrefix(strings.TrimPrefix(p.rec.Endpoint, "Peer: "), "paired ")
-		fmt.Println("  " + muted("endpoint  ") + aqua(pad(endpoint, 30)) + muted("ports ") + clipPanel(p.ports, 30))
+		if endpoint == "" {
+			endpoint = "-"
+		}
+		fmt.Printf("  %s %s %-*s %-*s %-*s %s\n",
+			aqua(fmt.Sprintf("%-*s", idWidth, strings.TrimSpace(tunnelNumber(i+1)))),
+			paint("1;97", fmt.Sprintf("%-*s", portsWidth, clipPanel(strings.ReplaceAll(p.ports, " ", ""), portsWidth))),
+			peerWidth, clipPanel(endpoint, peerWidth),
+			routeWidth, clipPanel(p.route, routeWidth),
+			roleWidth, clipPanel(p.role, roleWidth), strings.TrimRight(panelState(p.state), " "))
 	}
 	if len(rows) == 0 {
 		fmt.Println("  No tunnels yet. Use [n] to create one.")
