@@ -121,7 +121,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.24"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.25"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -200,7 +200,7 @@ func panelDetail(p panelRow) {
 		if validMode(p.rec.Wire) || p.rec.Wire == "balance" {
 			fmt.Println("  " + panelKey("h", "SNI settings") + "                      " + muted(sniLabel(p.rec.Hostname)))
 		}
-		fmt.Println("  " + panelKey("t", "Retest all & change route") + "          " + muted("Keep customer ports"))
+		fmt.Println("  " + panelKey("t", "Test & replace active tunnel") + "          " + muted("Keep customer ports"))
 	}
 	if p.rec.Entry {
 		fmt.Println("  " + panelKey("i", "Change Kharej IP") + "                   " + muted("Same Kharej server, new address"))
@@ -283,6 +283,12 @@ func (m *menuReader) inspectPanel(r record) error {
 			}
 			if k == "x" {
 				return removeUnit(r.Name)
+			}
+			if action == "start" && r.Entry {
+				e = checkCustomerPorts(r)
+				if e != nil {
+					break
+				}
 			}
 			e = system(action, unit)
 		default:

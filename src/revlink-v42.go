@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.24")
+		fmt.Println("RevLink v4.5.25")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -131,6 +131,11 @@ func main() {
 		err = fmt.Errorf("unknown command %q", os.Args[1])
 	}
 	if err != nil {
+		var conflict *portConflict
+		if errors.As(err, &conflict) {
+			fmt.Fprintln(os.Stderr, "Error:", conflict)
+			os.Exit(98)
+		}
 		failCommand(err)
 	}
 }

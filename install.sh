@@ -7,9 +7,9 @@ if (( EUID != 0 )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v4524-linux-amd64'; sha256='368dad3d539abc96b03077cb0dcf7806d84eddedf0f1210d7754aacce6e5d26a' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v4524-linux-arm64'; sha256='bc8e31de766db531b674bffaee3182467ec8de4cf38fd85cb5ca3b4f553626e2' ;;
-  Linux/armv7l) binary='revlink-v4524-linux-armv7'; sha256='57a50a92b70b6c7316ca193019932cfde556b39b7222b0d53d8b40ac51cb4df3' ;;
+  Linux/x86_64) binary='revlink-v4525-linux-amd64'; sha256='b5e17ff446f469811191a7a2e1e684d10bc4e657b234b84280a48fa6dbb2dc82' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v4525-linux-arm64'; sha256='2fcdfd2329d621120222d3069dc68422024c9f5c6c39e42f20c3245d688e4e73' ;;
+  Linux/armv7l) binary='revlink-v4525-linux-armv7'; sha256='297ac4a3cfa8ba9d36bfd8715acfbe871d5601e984ef39dd2783c82d16fd06d8' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -31,7 +31,7 @@ command -v ip >/dev/null || echo 'GRE needs iproute2.'
 command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 actual=$("$staged" version)
-[[ "$actual" == 'RevLink v4.5.24' ]] || { echo "Version mismatch" >&2; exit 1; }
+[[ "$actual" == 'RevLink v4.5.25' ]] || { echo "Version mismatch" >&2; exit 1; }
 target="$directory/revlink"
 command -v flock >/dev/null || { echo 'Install util-linux for flock' >&2; exit 1; }
 exec 9>"$directory/.upgrade.lock"
@@ -95,10 +95,23 @@ done
 for u in "${touched[@]}"; do verify_service "$u" || exit 1; done
 trap - EXIT INT TERM HUP
 exec 9>&-
+# Maintain the same restart policy for existing managed services.
+if [[ -d /run/systemd/system ]]; then
+  for unitfile in /etc/systemd/system/revlink-v42-*.service; do
+    [[ -f "$unitfile" ]] || continue
+    unitname=${unitfile##*/}
+    [[ "$unitname" =~ ^revlink-v42-(portal|bridge)-[a-f0-9]{12}\.service$ ]] || continue
+    grep -Fq "ExecStart=$target " "$unitfile" || continue
+    dropin="$unitfile.d"
+    install -d -m 755 "$dropin"
+    printf '[Service]\nRestartPreventExitStatus=98\n' > "$dropin/45-revlink-port-conflict.conf"
+  done
+  systemctl daemon-reload
+fi
 echo "Managed services refreshed: ${#touched[@]}"
 
 
-printf '\nInstalled RevLink v4.5.24 for %s.\n' "$(uname -m)"
+printf '\nInstalled RevLink v4.5.25 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi

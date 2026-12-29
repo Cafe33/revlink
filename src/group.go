@@ -211,7 +211,7 @@ func groupEntry(ctx context.Context, root string) error {
 	for _, port := range g.Ports {
 		l, e := net.Listen("tcp4", ":"+strconv.Itoa(port))
 		if e != nil {
-			return e
+			return describePortConflict(port, e)
 		}
 		ls = append(ls, trackPort(l))
 	}

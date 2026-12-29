@@ -1,4 +1,10 @@
-# RevLink 4.5.24 | Linux
+# RevLink 4.5.25 | Linux
+
+On Iran, **Test & replace active tunnel** evaluates candidate routes before handing over the existing customer ports. The replacement must pass the tunnel probe and service checks before the change is confirmed. On failure, RevLink stops the replacement and starts the previous service again. The handover can briefly interrupt connections.
+
+Starting an Iran tunnel checks its TCP ports and reports the owning service when available. A managed service whose customer port cannot bind exits without a restart loop.
+
+
 
 ## 4.5.24 | Busy balancers and per-member SNI
 

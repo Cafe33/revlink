@@ -142,7 +142,7 @@ func TestRouteControls(t *testing.T) {
 	}
 	var got []string
 	e = swapRoute("old", true, func(args ...string) error { got = append(got, strings.Join(args, " ")); return nil }, func(next *string) error { *next = "new"; return errors.New("failed") })
-	if e == nil || got[len(got)-1] != "start old" {
+	if e == nil || strings.Join(got[len(got)-2:], "|") != "start old|is-active --quiet old" {
 		t.Fatal(got)
 	}
 }

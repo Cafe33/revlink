@@ -108,7 +108,7 @@ func runMenu() error {
 }
 func classicMenu(m *menuReader) error {
 	for {
-		action, err := m.choice("RevLink v4.5.24 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
+		action, err := m.choice("RevLink v4.5.25 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -217,14 +217,19 @@ func installUnit(item record, args []string) error {
 	if !regexp.MustCompile("^/[a-zA-Z0-9/_.,+-]+$").MatchString(exe) {
 		return errors.New("install the executable at /opt/revlink-v42/revlink first")
 	}
+	if item.Entry {
+		if err := checkCustomerPorts(item); err != nil {
+			return err
+		}
+	}
 	name := item.Name + ".service"
 	path := filepath.Join(unitRoot, name)
 	encoded, err := json.Marshal(item)
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.5.24 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
-		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\n" +
+	body := "[Unit]\nDescription=RevLink v4.5.25 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\nRestartPreventExitStatus=98\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if len(args) > 0 && (item.Role == "portal" && args[0] == "agent" || item.Role == "bridge" && item.Entry) {
 		body = strings.Replace(body, "\n[Install]", "\nExecStopPost="+exe+" firewall-clean "+item.Name+"\n[Install]", 1)

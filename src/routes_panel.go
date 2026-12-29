@@ -149,7 +149,13 @@ func swapRoute(old string, boot bool, ctl func(...string) error, start func(*str
 	if boot {
 		e = errors.Join(e, ctl("enable", old))
 	}
-	return errors.Join(e, ctl("start", old))
+	if restoreErr := ctl("start", old); restoreErr != nil {
+		return errors.Join(e, fmt.Errorf("restore %s: %w", old, restoreErr))
+	}
+	if restoreErr := ctl("is-active", "--quiet", old); restoreErr != nil {
+		return errors.Join(e, fmt.Errorf("previous service %s did not become active: %w", old, restoreErr))
+	}
+	return fmt.Errorf("replacement failed; previous service %s started again: %w", old, e)
 }
 func (m *menuReader) demoRetest(x *panelRow, instant ...bool) error {
 	todo := append(plan(false, "auto"), probe{"cf-ws", false}, probe{"cf-grpc", false}, probe{"cf-ws", true}, probe{"cf-grpc", true})

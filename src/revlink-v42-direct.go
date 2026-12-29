@@ -9,7 +9,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"flag"
-	"fmt"
 	"io"
 	"log"
 	"net"
@@ -303,7 +302,7 @@ func dialDirect(ctx context.Context, args []string) error {
 		address := net.JoinHostPort(*bind, strconv.Itoa(port))
 		l, e := customerListener(ctx, port, address)
 		if e != nil {
-			return fmt.Errorf("customer port %d is unavailable: %w", port, e)
+			return describePortConflict(port, e)
 		}
 		if editable {
 			l = trackPort(l)
