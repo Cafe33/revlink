@@ -260,6 +260,11 @@ func (m *menuReader) sniMenu(r record, local bool) error {
 			if err != nil {
 				return err
 			}
+			entry, err = resolveMember(filepath.Join(stateRoot, orig.Name), entry)
+			if err != nil {
+				return err
+			}
+			fmt.Println("  Verified member /", memberFlag(entry, "--connect"))
 			test = func(name string, t byte) (sample, error) {
 				return measureSavedMember(context.Background(), entry, name, t)
 			}

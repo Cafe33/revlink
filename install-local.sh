@@ -7,9 +7,9 @@ if (( EUID != 0 )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v4527-linux-amd64'; sha256='1abe3d797daadc4e96572558a27acca4f7ee13c1ff7b99e2b07d7864aabf81bf' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v4527-linux-arm64'; sha256='f3e50bb95eb3f44cdb8991dbb32e78d67be2ec8cd94ea84f897bf1ef199251a0' ;;
-  Linux/armv7l) binary='revlink-v4527-linux-armv7'; sha256='bc0df4dc3b0abf9b372d3cfa865f35c3675a2875aaf76271490ca0eb836b6b2f' ;;
+  Linux/x86_64) binary='revlink-v4528-linux-amd64'; sha256='d96ce109213112115273a43b7545a90c8a89aeea96d6ab43b1e51c0a2d9c3a6c' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v4528-linux-arm64'; sha256='142824e9f0d8af1f369a9ce99960262f9433ac5cb070f7edb8768479c29a789c' ;;
+  Linux/armv7l) binary='revlink-v4528-linux-armv7'; sha256='0e49c1feb2b66847b8b7ef6860b0faa6e9156a81fdf1cc60e633172c36d22f15' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -31,7 +31,7 @@ command -v ip >/dev/null || echo 'GRE needs iproute2.'
 command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 actual=$("$staged" version)
-[[ "$actual" == 'RevLink v4.5.27' ]] || { echo "Version mismatch" >&2; exit 1; }
+[[ "$actual" == 'RevLink v4.5.28' ]] || { echo "Version mismatch" >&2; exit 1; }
 target="$directory/revlink"
 command -v flock >/dev/null || { echo 'Install util-linux for flock' >&2; exit 1; }
 exec 9>"$directory/.upgrade.lock"
@@ -94,7 +94,6 @@ for u in "${units[@]}"; do
 done
 for u in "${touched[@]}"; do verify_service "$u" || exit 1; done
 trap - EXIT INT TERM HUP
-exec 9>&-
 # Maintain the same restart policy for existing managed services.
 if [[ -d /run/systemd/system ]]; then
   for unitfile in /etc/systemd/system/revlink-v42-*.service; do
@@ -108,10 +107,36 @@ if [[ -d /run/systemd/system ]]; then
   done
   systemctl daemon-reload
 fi
+recover_enabled() {
+  local name=$1 state line
+  [[ $(systemctl is-enabled "$name" 2>/dev/null) == enabled ]] || return 0
+  state=$(systemctl show -p ActiveState --value "$name") || return 0
+  case "$state" in inactive|failed) ;; *) return 0 ;; esac
+  line=$(systemctl show -p ExecStart --value "$name") || return 0
+  [[ "$line" == *"path=$target ;"* ]] || return 0
+  echo "Recovering $state boot-enabled tunnel $name"
+  if systemctl reset-failed "$name" && systemctl start "$name"; then
+    sleep 3
+    if verify_service "$name"; then
+      echo "Running: $name"
+      return 0
+    fi
+  fi
+  echo "Recovery failed: $name. Check port ownership and journalctl -u $name -n 20" >&2
+}
+if [[ -d /run/systemd/system && ${REVLINK_RECOVER:-1} == 1 ]]; then
+  for unitfile in /etc/systemd/system/revlink-v42-*.service; do
+    [[ -f "$unitfile" ]] || continue
+    unitname=${unitfile##*/}
+    [[ "$unitname" =~ ^revlink-v42-(portal|bridge)-[a-f0-9]{12}\.service$ ]] || continue
+    recover_enabled "$unitname"
+  done
+fi
+exec 9>&-
 echo "Managed services refreshed: ${#touched[@]}"
 
 
-printf '\nInstalled RevLink v4.5.27 for %s.\n' "$(uname -m)"
+printf '\nInstalled RevLink v4.5.28 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi

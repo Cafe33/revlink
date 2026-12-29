@@ -161,3 +161,24 @@ func TestSavedReplacementRollback(t *testing.T) {
 		t.Fatalf("err=%v calls=%v", err, calls)
 	}
 }
+
+func TestMemberLookup528(t *testing.T) {
+	key := make([]byte, 32)
+	key[0] = 1
+	member := selection{Mode: "https", Session: base64.RawURLEncoding.EncodeToString(key)}
+	active := selection{DataBase: 23180, Compact: true, Group: []selection{{Mode: "https", Session: base64.RawURLEncoding.EncodeToString(make([]byte, 32))}, member}}
+	query := selection{Mode: "member-port", Session: sharedID(key), MemberMode: "https"}
+	p := pair{Base: 51932, Split: true}
+	if got := memberPort(p, active, query); got.Note != "23182" {
+		t.Fatal(got)
+	}
+	active.Group[1].Reverse = true
+	if got := memberPort(p, active, query); got.Error == "" {
+		t.Fatal("reverse selected")
+	}
+	active.Group[1].Reverse = false
+	query.MemberMode = "tcp"
+	if got := memberPort(p, active, query); got.Error == "" {
+		t.Fatal("wrong protocol selected")
+	}
+}

@@ -1,4 +1,10 @@
-# RevLink 4.5.27 | Linux
+# RevLink 4.5.28 | Linux
+
+The installer also attempts to start failed and inactive boot-enabled managed units, including manually stopped enabled units. Disabled units are skipped for recovery. Set REVLINK_RECOVER=0 to skip recovery. Active units reconnect during binary upgrades. Recovery checks process status, not end-to-end traffic.
+
+Upgrade Kharej first and then Iran. Direct balancer members supporting live name changes verify their saved endpoint before SNI testing. If it fails, Iran requests the current port for that member over the authenticated outbound control connection and checks its credentials on the new port. This lookup requires a reachable paired control service and matching active session. It applies to the current test only.
+
+## RevLink 4.5.27
 
 On a direct balancer member with live SNI editing, the SNI test connects to that member's existing endpoint using its saved credentials. It does not negotiate a reverse callback. Other direct SNI tests require an outbound control connection and also skip callback. Reverse SNI testing keeps its existing behavior.
 
@@ -20,6 +26,8 @@ Starting an Iran tunnel checks its TCP ports and reports the owning service when
 
 ## 4.5.24 | Busy balancers and per-member SNI
 
+The installer also attempts to start failed and inactive boot-enabled managed units, including manually stopped enabled units. Disabled units are skipped for recovery. Set REVLINK_RECOVER=0 to skip recovery. Active units reconnect during binary upgrades. Recovery checks process status, not end-to-end traffic.
+
 Upgrade Kharej first, then Iran. Active services restart during installation.
 [Read the local CPU and throughput comparison](BENCHMARK-4524.md).
 
@@ -34,6 +42,8 @@ Upgrade Kharej first, then Iran. Active services restart during installation.
 Reverse workers sleep until demand rises. Idle direct pools shrink, repeated connection failures back off, and spare route checks run less frequently. Recovery checks after persistent failures can be spaced up to 16 seconds apart plus probe time. A busy listener now signals local capacity separately from a broken path. Short writes bypass bulk admission. A bounded 16 KiB intermediate buffer reduces repeated reads under memory pressure. No kernel changes are required.
 
 ## 4.5.22 SNI settings
+
+The installer also attempts to start failed and inactive boot-enabled managed units, including manually stopped enabled units. Disabled units are skipped for recovery. Set REVLINK_RECOVER=0 to skip recovery. Active units reconnect during binary upgrades. Recovery checks process status, not end-to-end traffic.
 
 Upgrade Kharej first, then Iran. On Iran open an active tunnel and press h. For a balancer choose a member. Use 1 for Iranian and international names, 2 to test only your custom hostname or 3 for off where supported. The live table shows RTT, jitter, download and upload together. Press v to repeat the selected comparison (up to 256 MiB per row plus overhead). Results can vary with load. Choose a row and review before applying. Changes are scoped to one selected member. Coordinated replacements can reconnect sessions and keep customer ports. Use 0 to cancel.
 

@@ -43,6 +43,7 @@ type pair struct {
 }
 type activeKey struct{}
 type selection struct {
+	MemberMode     string `json:",omitempty"`
 	Capacity       bool   `json:",omitempty"`
 	Callback       bool   `json:",omitempty"`
 	Renew          string `json:",omitempty"`
@@ -538,6 +539,11 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			continue
 		}
 		data := p
+		if s.Mode == "member-port" && maint == nil {
+			json.NewEncoder(in.c).Encode(response{Error: "no active pairing"})
+			in.c.Close()
+			continue
+		}
 		if maint != nil {
 			respond := func(a response) { json.NewEncoder(in.c).Encode(a); in.c.Close() }
 			if s.Mode == "port-edit" {
@@ -560,6 +566,14 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			}
 			if !authorizedRenew(s, p.renew, maint.config.Ports) {
 				respond(response{Error: "port mismatch"})
+				continue
+			}
+			if s.Mode == "member-port" {
+				if maint.current == nil {
+					respond(response{Error: "origin switching"})
+					continue
+				}
+				respond(memberPort(p, maint.config, s))
 				continue
 			}
 			if maint.current == nil && s.Mode != "finalize" {
