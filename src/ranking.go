@@ -139,8 +139,8 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		return s, e
 	}
 	if cloudMode(v.m) && v.rev {
-		return scanCloud(v.m, prior, true, func(port int) (sample, error) {
-			r, e := p.reverseTest(context.Background(), v.m, p.IranCF, root, p.ticks(20), port)
+		return testCloudPorts(v.m, prior, true, p.ticks(20), func(port int, ticks byte) (sample, error) {
+			r, e := p.reverseTest(context.Background(), v.m, p.IranCF, root, ticks, port)
 			r.Name = p.IranCF
 			return r, e
 		})
@@ -153,7 +153,7 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		if err != nil {
 			return sample{}, err
 		}
-		return bestCloud(v.m, prior, func(port int) (sample, error) {
+		return testCloudPorts(v.m, prior, false, p.ticks(20), func(port int, ticks byte) (sample, error) {
 			if tty {
 				fmt.Printf("\r  %s / testing origin %d   ", label(v.m), port)
 			} else {
@@ -163,7 +163,7 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 				return sample{}, err
 			}
 			defer p.call(selection{Mode: "pause"})
-			r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, p.ticks(20))
+			r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, ticks)
 			r.Name = domainName
 			return r, err
 		})
@@ -253,6 +253,23 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	orderRows(final)
 	return final, notes
 }
+// Rank eligible ports with short probes, then measure the selected port at full load.
+func testCloudPorts(mode string, prior *sample, reverse bool, ticks byte, try func(int, byte) (sample, error)) (sample, error) {
+	const scoutTicks = 4
+	if prior == nil && ticks > scoutTicks && ticks != liteTick && (reverse || mode != "cf-grpc") {
+		scout, err := scanCloud(mode, nil, reverse, func(port int) (sample, error) {
+			return try(port, scoutTicks)
+		})
+		if err != nil {
+			return sample{}, err
+		}
+		prior = &scout
+	}
+	return scanCloud(mode, prior, reverse, func(port int) (sample, error) {
+		return try(port, ticks)
+	})
+}
+
 func bestCloud(mode string, prior *sample, try func(int) (sample, error)) (sample, error) {
 	return scanCloud(mode, prior, false, try)
 }

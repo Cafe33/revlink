@@ -22,7 +22,7 @@ func updatePanel() error {
 script=$(curl -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 10 --max-time 60 --retry 2 https://raw.githubusercontent.com/Cafe33/revlink/main/install.sh)
 test -n "$script"
 bash -n -c "$script"
-exec bash -c "$script"`)
+exec bash -c "$script" revlink-update --update`)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
 	return cmd.Run()
 }

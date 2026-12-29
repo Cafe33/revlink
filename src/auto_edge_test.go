@@ -45,6 +45,31 @@ func TestAutoEdgeChoice(t *testing.T) {
 		t.Fatal(ports)
 	}
 }
+
+func TestCloudFullBenchmarkUsesOnlyBestScoutedPort(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		var scouted, confirmed []int
+		best, err := testCloudPorts("cf-ws", nil, reverse, 20, func(port int, ticks byte) (sample, error) {
+			switch ticks {
+			case 4:
+				scouted = append(scouted, port)
+			case 20:
+				confirmed = append(confirmed, port)
+			default:
+				t.Fatalf("unexpected benchmark duration %d", ticks)
+			}
+			rate := 100.0
+			if port == 8443 {
+				rate = 200
+			}
+			return sample{Down: rate, Up: rate, RTT: 30}, nil
+		})
+		if err != nil || best.Edge != 8443 || !slices.Equal(scouted, edgePorts) || !slices.Equal(confirmed, []int{8443}) {
+			t.Fatalf("reverse=%v: best=%+v scout=%v confirm=%v err=%v", reverse, best, scouted, confirmed, err)
+		}
+	}
+}
+
 func TestAutoEdgeFirewall(t *testing.T) {
 	for _, backend := range []string{"firewalld", "iptables", "nft"} {
 		root := filepath.Join(t.TempDir(), "revlink-v42-portal-0123456789ab")

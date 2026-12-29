@@ -12,7 +12,7 @@ func TestRealitySNI(t *testing.T) {
 			t.Fatal(name)
 		}
 	}
-	if _, e := listenTransport(context.Background(), "reality", "127.0.0.1:0", &tls.Config{}, "", make([]byte, 32)); e == nil {
+	if _, e := listenTransport(context.Background(), "reality", "127.0.0.1:0", &tls.Config{}, "", make([]byte, 32), false); e == nil {
 		t.Fatal("empty SNI accepted")
 	}
 	if _, e := newLinkDialer(context.Background(), "reality", "", clientTLS("", ""), make([]byte, 32)); e == nil {

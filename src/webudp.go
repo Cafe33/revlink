@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -152,7 +153,69 @@ func (c *wsConn) SetDeadline(t time.Time) error {
 	return c.Conn.SetDeadline(t)
 }
 
-func (l *linkListener) startWeb(mode, addr string, cfg *tls.Config) error {
+// HTTPS streams already have a flow-controlled request reader. Read it
+// directly instead of copying it through a second userspace pipe.
+type httpsRequestConn struct {
+	net.Conn
+	body    io.ReadCloser
+	control *http.ResponseController
+}
+
+func (c *httpsRequestConn) Read(p []byte) (int, error) { return c.body.Read(p) }
+func (c *httpsRequestConn) Close() error {
+	err := c.Conn.Close()
+	c.body.Close()
+	return err
+}
+func (c *httpsRequestConn) SetReadDeadline(t time.Time) error {
+	return c.control.SetReadDeadline(t)
+}
+func (c *httpsRequestConn) SetDeadline(t time.Time) error {
+	return errors.Join(c.SetReadDeadline(t), c.SetWriteDeadline(t))
+}
+
+const connectOK = "HTTP/1.1 200 Connection Established\r\n\r\n"
+
+var connectReaders = sync.Pool{New: func() any { return bufio.NewReader(nil) }}
+
+type bufferedConnect struct {
+	net.Conn
+	extra *bytes.Reader
+}
+
+func (c *bufferedConnect) Read(p []byte) (int, error) {
+	if c.extra.Len() != 0 {
+		return c.extra.Read(p)
+	}
+	return c.Conn.Read(p)
+}
+
+func readConnectResponse(raw net.Conn) (net.Conn, error) {
+	r := connectReaders.Get().(*bufio.Reader)
+	r.Reset(raw)
+	defer func() {
+		r.Reset(nil)
+		connectReaders.Put(r)
+	}()
+	resp, err := http.ReadResponse(r, &http.Request{Method: "CONNECT"})
+	if err != nil {
+		return raw, err
+	}
+	if resp.StatusCode != 200 {
+		return raw, fmt.Errorf("CONNECT status %d", resp.StatusCode)
+	}
+	return connectPayload(raw, r), nil
+}
+
+func connectPayload(raw net.Conn, r *bufio.Reader) net.Conn {
+	if r.Buffered() == 0 {
+		return raw
+	}
+	data, _ := r.Peek(r.Buffered())
+	return &bufferedConnect{Conn: raw, extra: bytes.NewReader(bytes.Clone(data))}
+}
+
+func (l *linkListener) startWeb(mode, addr string, cfg *tls.Config, direct bool) error {
 	ln, e := linkTCP(addr)
 	if e != nil {
 		return e
@@ -205,7 +268,7 @@ func (l *linkListener) startWeb(mode, addr string, cfg *tls.Config) error {
 				raw.Close()
 				return
 			}
-			if _, e = io.WriteString(raw, "HTTP/1.1 200 Connection Established\r\n\r\n"); e != nil {
+			if _, e = io.WriteString(raw, connectOK); e != nil {
 				raw.Close()
 				return
 			}
@@ -228,9 +291,18 @@ func (l *linkListener) startWeb(mode, addr string, cfg *tls.Config) error {
 			src = &rpcReader{r: r.Body}
 			dst = rpcWriter{w}
 		}
-		go func() { webCopy(b, src); b.Close() }()
-		l.deliver(tls.Server(a, cfg))
 		rc := http.NewResponseController(w)
+		var inner net.Conn = a
+		// Keep the request pump for reverse HTTPS, where concurrent uploads
+		// otherwise compete with short requests on the receive path.
+		if mode == "https" && direct {
+			c := &httpsRequestConn{Conn: a, body: r.Body, control: rc}
+			defer c.Close()
+			inner = c
+		} else {
+			go func() { webCopy(b, src); b.Close() }()
+		}
+		l.deliver(tls.Server(inner, cfg))
 		buf := acquireScratch()
 		defer buf.put()
 		for {
@@ -396,11 +468,7 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 			raw.SetDeadline(time.Now().Add(5 * time.Second))
 			_, e = fmt.Fprintf(raw, "CONNECT %s HTTP/1.1\r\nHost: %s\r\n\r\n", addr, addr)
 			if e == nil {
-				resp, err := http.ReadResponse(bufio.NewReader(raw), &http.Request{Method: "CONNECT"})
-				e = err
-				if err == nil && resp.StatusCode != 200 {
-					e = fmt.Errorf("CONNECT status %d", resp.StatusCode)
-				}
+				raw, e = readConnectResponse(raw)
 			}
 			if e != nil {
 				raw.Close()

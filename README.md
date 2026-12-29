@@ -1,10 +1,16 @@
-# RevLink 4.5.31 | Linux
+# RevLink 4.5.32 | Linux
+
+On hosts with RevLink installed, the GitHub one-line installer opens the existing menu. Press **u** in the menu to request an upgrade. Running the local package installer explicitly installs its bundled version.
+
+HTTP and HTTPS/H2 were tested locally in both directions with 4.5.31 on either peer. This release keeps the existing wire format and saved pairing and customer ports.
+
+New direct HTTPS/H2 routes default to SNI off. Open an active tunnel on Iran and press **h** to configure SNI for that route.
 
 The dashboard shows each tunnel's number, peer and customer ports on one row. Deleting a tunnel stops its service, removes its managed configuration and refreshes the list. Its listeners are released as the service stops.
 
 The installer also attempts to start failed and inactive boot-enabled managed units, including manually stopped enabled units. Disabled units are skipped for recovery. Set REVLINK_RECOVER=0 to skip recovery. Active units reconnect during binary upgrades. Recovery checks process status, not end-to-end traffic.
 
-Upgrade Kharej first and then Iran. Direct balancer members supporting live name changes verify their saved endpoint before SNI testing. If it fails, Iran requests the current port for that member over the authenticated outbound control connection and checks its credentials on the new port. This lookup requires a reachable paired control service and matching active session. It applies to the current test only.
+Direct balancer members supporting live name changes verify their saved endpoint before SNI testing. If it fails, Iran requests the current port for that member over the authenticated outbound control connection and checks its credentials on the new port. This lookup requires a reachable paired control service and matching active session. It applies to the current test only.
 
 ## RevLink 4.5.27
 

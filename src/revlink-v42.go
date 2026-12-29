@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.31")
+		fmt.Println("RevLink v4.5.32")
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -393,7 +393,7 @@ func portal(ctx context.Context, args []string) error {
 		defer closeOrigin()
 		ctx = next
 	}
-	link, err := listenTransport(ctx, *transport, *addr, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}, *realName, token)
+	link, err := listenTransport(ctx, *transport, *addr, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13}, *realName, token, false)
 	if err != nil {
 		return err
 	}

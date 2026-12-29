@@ -63,7 +63,7 @@ func (l *linkListener) deliver(c net.Conn) {
 		c.Close()
 	}
 }
-func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config, name string, token []byte) (net.Listener, error) {
+func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config, name string, token []byte, direct bool) (net.Listener, error) {
 	if !validMode(mode) {
 		return nil, errors.New("invalid transport")
 	}
@@ -106,7 +106,7 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 		if isKCP(mode) {
 			err = l.startUDP(mode, addr, cfg)
 		} else {
-			err = l.startWeb(mode, addr, cfg)
+			err = l.startWeb(mode, addr, cfg, direct)
 		}
 		if err != nil {
 			l.Close()

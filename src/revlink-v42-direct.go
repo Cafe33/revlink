@@ -75,7 +75,7 @@ func servePrepared(ctx context.Context, args []string, ready chan<- struct{}) er
 	if err != nil {
 		return err
 	}
-	l, err := listenTransport(ctx, *transport, *address, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, *realName, token)
+	l, err := listenTransport(ctx, *transport, *address, &tls.Config{MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}}, *realName, token, true)
 	if err != nil {
 		return err
 	}
