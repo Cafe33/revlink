@@ -77,6 +77,9 @@ func (s sample) score() float64 {
 	return 2 / (1/s.Down + 1/s.Up) / (1 + (s.RTT+2*s.Jitter)/150)
 }
 func label(m string) string {
+	if m == "ssh32" {
+		return "SSH Auto"
+	}
 	switch m {
 	case "game":
 		return "Game KCP"
@@ -156,9 +159,11 @@ func receiveBatch(c net.Conn, ticks byte, tr *rateTrace) (float64, error) {
 	slab := probePool.Get().(*[65536]byte)
 	defer probePool.Put(slab)
 	buf := slab[:batchBytes(ticks)]
+	var header [1]byte
 	t := time.Now()
 	for n := 0; n <= batchLimit(ticks); n++ {
-		b, e := readByte(c)
+		_, e := io.ReadFull(c, header[:])
+		b := header[0]
 		if e != nil {
 			return 0, e
 		}

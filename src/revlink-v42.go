@@ -104,7 +104,11 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.33")
+		fmt.Println("RevLink v4.5.38")
+	case "ssh32-target":
+		err = sshTarget32(os.Stdout)
+	case "ssh32":
+		err = sshRun32(ctx, os.Args[2:])
 	case "entry":
 		err = entry42(ctx, os.Args[2:])
 	case "agent":
@@ -712,7 +716,7 @@ func bridge(ctx context.Context, args []string) error {
 	portArg := fs.String("ports", "", "allow only these local TCP ports in multi-port mode")
 	dir := fs.String("dir", "revlink-keys", "directory containing token and pin.txt")
 	sni := fs.String("sni", "", "optional TLS SNI; must match Portal certificate")
-	pool := fs.Int("pool", 8, "ready reverse sockets, independent of active streams")
+	pool := fs.Int("pool", 32, "ready reverse sockets, independent of active streams")
 	maxActive := fs.Int("active", 512, "maximum simultaneous target streams")
 	streamIdle := fs.Duration("stream-idle", 2*time.Minute, "close streams with no payload in either direction; 0 disables")
 	transport := transportFlag(fs)
@@ -994,12 +998,13 @@ type trackedWriter struct {
 }
 
 func (w *trackedWriter) Write(p []byte) (int, error) {
-	short := w.queue.classify(len(p), time.Now())
-	track := short && inFlight.Load() > int64(cap(bulkSlots))
+	busy := inFlight.Load() > int64(cap(bulkSlots))
+	short := busy && w.queue.classify(len(p), time.Now())
+	track := short
 	if track {
 		urgent.Add(1)
 	}
-	ticket := !short && w.queue.turn && urgent.Load() > 0 && inFlight.Load() > int64(cap(bulkSlots)) && bulkTurn(bulkSlots)
+	ticket := busy && !short && w.queue.turn && urgent.Load() > 0 && bulkTurn(bulkSlots)
 	n, err := w.dst.Write(p)
 	if ticket {
 		<-bulkSlots
@@ -1012,7 +1017,9 @@ func (w *trackedWriter) Write(p []byte) (int, error) {
 		if w.pending >= 256<<10 {
 			w.flush()
 		}
-		w.last.Store(int64(time.Since(w.start)))
+		if !w.start.IsZero() {
+			w.last.Store(int64(time.Since(w.start)))
+		}
 		if w.total != nil {
 			w.total.Add(uint64(n))
 		}
@@ -1039,17 +1046,21 @@ type readerOnly struct{ io.Reader }
 func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *atomic.Uint64) bool {
 	inFlight.Add(1)
 	defer inFlight.Add(-1)
-	done := make(chan error, 2)
-	defer closeOnCancel(ctx, a)()
-	defer closeOnCancel(ctx, b)()
-	start := time.Now()
+	done := make(chan struct{})
+	shutdown := sync.OnceFunc(func() { a.Close(); b.Close() })
+	defer context.AfterFunc(ctx, shutdown)()
+	var start time.Time
+	if idle > 0 {
+		start = time.Now()
+	}
 	var last atomic.Int64
 	copyOne := func(dst, src net.Conn, total *atomic.Uint64) {
 		w := trackedWriter{dst: dst, start: start, last: &last, total: total}
 		defer w.flush()
 		fast, err := tcpCopy(src, &w)
 		if !fast {
-			buf := acquireScratch()
+			_, tlsRead := src.(*tls.Conn)
+			buf := idleScratch()
 			for {
 				n, e := src.Read(*buf.p)
 				if n > 0 {
@@ -1062,7 +1073,7 @@ func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *ato
 						err = io.ErrShortWrite
 						break
 					}
-					buf.adjust(n)
+					buf.adjustRead(n, tlsRead)
 				}
 				if e != nil {
 					if e != io.EOF {
@@ -1081,38 +1092,40 @@ func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *ato
 				err = dst.Close()
 			}
 		}
-		done <- err
+		if err != nil {
+			shutdown()
+		}
 	}
-	go copyOne(a, b, toA)
-	go copyOne(b, a, toB)
 	var timer *time.Timer
-	var ticks <-chan time.Time
+	var mu sync.Mutex
+	var stopped, expired bool
 	if idle > 0 {
-		timer = time.NewTimer(idle)
-		defer timer.Stop()
-		ticks = timer.C
-	}
-	remaining := 2
-	expired := false
-	for remaining > 0 {
-		select {
-		case err := <-done:
-			remaining--
-			if err != nil {
-				a.Close()
-				b.Close()
-				ticks = nil
+		mu.Lock()
+		timer = time.AfterFunc(idle, func() {
+			mu.Lock()
+			if stopped {
+				mu.Unlock()
+				return
 			}
-		case <-ticks:
 			if left := idle - (time.Since(start) - time.Duration(last.Load())); left > 0 {
 				timer.Reset(left)
-			} else {
-				expired = true
-				a.Close()
-				b.Close()
-				ticks = nil
+				mu.Unlock()
+				return
 			}
-		}
+			expired = true
+			mu.Unlock()
+			shutdown()
+		})
+		mu.Unlock()
+	}
+	go func() { defer close(done); copyOne(a, b, toA) }()
+	copyOne(b, a, toB)
+	<-done
+	if timer != nil {
+		mu.Lock()
+		stopped = true
+		timer.Stop()
+		mu.Unlock()
 	}
 	return expired
 }
@@ -1235,8 +1248,8 @@ func benchMax(ctx context.Context, args []string) error {
 		ResponseHeaderTimeout: 8 * time.Second, DisableKeepAlives: true, MaxConnsPerHost: *streams,
 	}}
 	if *socket != "" {
-		if *streams > 4 || *duration > 30*time.Second {
-			return errors.New("max 4 streams and 30 seconds")
+		if *streams > 32 || *duration > 30*time.Second {
+			return errors.New("max 32 streams and 30 seconds")
 		}
 		client.Transport.(*http.Transport).DialContext = func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", *socket)

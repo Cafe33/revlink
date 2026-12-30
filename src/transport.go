@@ -120,7 +120,18 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 		cancel()
 		return nil, e
 	}
-	l.tcp = tls.NewListener(ln, cfg)
+	var auto *sshAutoConfig
+	if mode == "ssh32" {
+		auto, e = autoSSH(token)
+		if e != nil {
+			ln.Close()
+			cancel()
+			return nil, e
+		}
+		l.tcp = ln
+	} else {
+		l.tcp = tls.NewListener(ln, cfg)
+	}
 	log.Printf("Link listener %s transport=%s", addr, mode)
 	if l.tcp != nil {
 		go func() {
@@ -130,7 +141,11 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 					cancel()
 					return
 				}
-				l.deliver(c)
+				if auto != nil {
+					go auto.accept(c, l, cfg)
+				} else {
+					l.deliver(c)
+				}
 			}
 		}()
 	}
@@ -138,6 +153,7 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 }
 
 type linkDialer struct {
+	autoSSH      *sshAutoConfig
 	routeID      string
 	pick         edgeChoice
 	preferred    []string
@@ -164,6 +180,14 @@ func newLinkDialer(ctx context.Context, mode, peer string, t tls.Dialer, token [
 	t.Config = t.Config.Clone()
 	t.Config.DynamicRecordSizingDisabled = !cloudMode(mode)
 	d := &linkDialer{mode: mode, tcp: t}
+	if mode == "ssh32" {
+		a, e := autoSSH(token)
+		if e != nil {
+			return nil, e
+		}
+		d.autoSSH = a
+		return d, nil
+	}
 	if isICMP(mode) {
 		c, e := newICMPClient(peer, token)
 		if e != nil {
@@ -202,6 +226,9 @@ func newLinkDialer(ctx context.Context, mode, peer string, t tls.Dialer, token [
 	return d, nil
 }
 func (d *linkDialer) DialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	if d.autoSSH != nil {
+		return d.autoSSH.dial(ctx, d.tcp, network, addr)
+	}
 	if d.mode == "reality" {
 		return d.dialReal(ctx, network, addr)
 	}

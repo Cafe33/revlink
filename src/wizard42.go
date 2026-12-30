@@ -304,7 +304,7 @@ func (m *menuReader) joinWith(old *record) error {
 		return fmt.Errorf("pairing: %w", e)
 	}
 	p.domainName = name
-	chosen, yes, e := p.ranking(m, name)
+	chosen, yes, e := p.ranking(m, name, old == nil)
 	if e != nil || !yes {
 		return e
 	}

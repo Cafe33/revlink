@@ -137,7 +137,7 @@ func (m *menuReader) sniMenu(r record, local bool, replacement ...*string) error
 		}
 		return e
 	}
-	fmt.Println(muted("  RTT + jitter + download + upload / up to 256 MiB per name on the paired link."))
+	fmt.Println(muted("  RTT + jitter + download + upload / 32 streams / up to 512 MiB per name on the paired link."))
 	fmt.Println("  " + panelKey("1", "Check SNI + speed") + "      Iran + Global")
 	fmt.Println("  " + panelKey("2", "Custom name") + "    Test only this hostname")
 	if r.Wire != "reality" {
@@ -293,7 +293,7 @@ func (m *menuReader) sniMenu(r record, local bool, replacement ...*string) error
 			if tty {
 				fmt.Print(prefix + "  testing ...\r")
 			}
-			x.s, x.err = test(x.host, 4)
+			x.s, x.err = test(x.host, 71)
 			x.s.Name = x.host
 			if x.err != nil {
 				fmt.Println(muted(prefix + "  unavailable"))
@@ -308,7 +308,7 @@ func (m *menuReader) sniMenu(r record, local bool, replacement ...*string) error
 		}
 		sniTable(r, rows, speed, local)
 		if op != "3" {
-			fmt.Println("  " + panelKey("v", "Retest") + "   0.4s each way / up to 256 MiB per row")
+			fmt.Println("  " + panelKey("v", "Retest") + "   32 streams / up to 512 MiB per row")
 		}
 		a, err := m.read("  [ID] Review    [0] Back    > ")
 		if err != nil || a == "" || a == "0" {

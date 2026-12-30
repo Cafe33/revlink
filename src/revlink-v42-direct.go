@@ -167,7 +167,7 @@ func dialDirect(ctx context.Context, args []string) error {
 	rawPorts := fs.String("ports", "", "customer destination TCP ports")
 	control := fs.String("control", "", "private speed socket")
 	mappingArg := fs.String("listen-map", "", "optional local:remote mappings")
-	warm := fs.Int("warm", 4, "number of pre-authenticated connections (0 disables)")
+	warm := fs.Int("warm", 32, "number of pre-authenticated connections (0 disables)")
 	sni := fs.String("sni", "", "optional TLS server name")
 	dir := fs.String("dir", "revlink-keys", "directory with token and pin.txt")
 	max := fs.Int("max", 512, "maximum simultaneous streams")
@@ -199,8 +199,8 @@ func dialDirect(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *warm < 0 || *warm > 16 {
-		return errors.New("warm must be between 0 and 16")
+	if *warm < 0 || *warm > 32 {
+		return errors.New("warm must be between 0 and 32")
 	}
 	mappings, err := parseMappings(*mappingArg)
 	if err != nil {

@@ -55,11 +55,11 @@ func loadedSamples(ctx context.Context, sock string) {
 }
 
 // All streams enter each phase together. Include the receiver acknowledgement
-// in upload time. A partial batch is never extrapolated to sixteen streams.
+// in upload time. A partial batch is never extrapolated to 32 streams.
 func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (sample, error) {
-	var cs [16]countConn
-	var rows [16]sample
-	var traces [16]rateTrace
+	var cs [32]countConn
+	var rows [32]sample
+	var traces [32]rateTrace
 	defer func() {
 		for i := range cs {
 			if cs[i].Conn != nil {
@@ -83,7 +83,7 @@ func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (samp
 			}
 		}
 		if bad > 0 {
-			return fmt.Errorf("%d/16 streams failed: %w", bad, first)
+			return fmt.Errorf("%d/32 streams failed: %w", bad, first)
 		}
 		return nil
 	}
@@ -102,13 +102,13 @@ func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (samp
 	var a []float64
 	for _, v := range rows {
 		a = append(a, v.RTT)
-		r.Jitter += v.Jitter / 16
+		r.Jitter += v.Jitter / 32
 	}
 	sort.Float64s(a)
-	r.RTT = (a[7] + a[8]) / 2
+	r.RTT = (a[15] + a[16]) / 2
 	info := &capacityReport{loaded: -1}
 	probe := make(chan float64, 1)
-	go func() {
+	go func(r sample) {
 		time.Sleep(5 * time.Millisecond)
 		c, e := open()
 		if e != nil {
@@ -122,7 +122,7 @@ func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (samp
 			return
 		}
 		probe <- v.RTT
-	}()
+	}(r)
 	start := time.Now()
 	err = phase(func(i int) error {
 		c := cs[i].Conn

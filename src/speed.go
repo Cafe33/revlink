@@ -17,7 +17,7 @@ import (
 )
 
 // The customer port parser excludes 0. Only the local control socket selects it.
-var speedSlots = make(chan struct{}, 20)
+var speedSlots = make(chan struct{}, 36)
 
 func speedTarget(c net.Conn, mode string) {
 	defer c.Close()
@@ -104,7 +104,7 @@ func (m *menuReader) speed() error {
 	return m.speedFor(items[i-1])
 }
 func (m *menuReader) speedFor(item record) error {
-	j, e := m.choice("Select load. This can consume several GB", "5 seconds, 1 stream", "15 seconds, 4 streams", "30 seconds, 4 streams", "RTT + download + upload (quick)", "Sustained down + up (up to 6s and 1 GiB per direction, both ends v4.4+)", "16 streams / 10s download + loaded RTT", "Cancel")
+	j, e := m.choice("Select load. This can consume several GB", "5 seconds, 1 stream", "15 seconds, 4 streams", "30 seconds, 4 streams", "RTT + download + upload (quick)", "Sustained down + up (up to 6s and 1 GiB per direction, both ends v4.4+)", "32 streams / 10s download + loaded RTT", "Cancel")
 	if e != nil || j == 7 {
 		return e
 	}
@@ -114,7 +114,7 @@ func (m *menuReader) speedFor(item record) error {
 	}
 	defer unlock()
 	if j == 6 {
-		return runSpeed(context.Background(), item, 10, 16)
+		return runSpeed(context.Background(), item, 10, 32)
 	}
 	if j == 4 || j == 5 {
 		ticks := byte(20)

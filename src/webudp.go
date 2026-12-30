@@ -21,7 +21,7 @@ import (
 var modes = []string{"tcp", "game", "ws", "wss", "http", "https", "h2c", "grpc", "reality", "udp", "udp-hop", "icmp"}
 
 func validMode(m string) bool {
-	if cloudMode(m) || m == "bound" || nativeLink(m) {
+	if m == "ssh32" || cloudMode(m) || m == "bound" || nativeLink(m) {
 		return true
 	}
 	for _, v := range modes {
@@ -521,11 +521,11 @@ var wsPool sync.Pool
 
 func h2Settings() *http.HTTP2Config {
 	// 8 MiB per stream still covers ~600 Mbps at 100 ms RTT.
-	stream, conn := 16<<20, 48<<20
+	stream, conn := 8<<20, 24<<20
 	if constrained.Load() {
 		stream, conn = 2<<20, 8<<20
 	}
-	return &http.HTTP2Config{MaxReceiveBufferPerStream: stream, MaxReceiveBufferPerConnection: conn, MaxReadFrameSize: 128 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
+	return &http.HTTP2Config{MaxReceiveBufferPerStream: stream, MaxReceiveBufferPerConnection: conn, MaxReadFrameSize: 64 << 10, SendPingTimeout: 20 * time.Second, PingTimeout: 6 * time.Second}
 }
 func (d *linkDialer) prepareWeb(ctx context.Context) {
 	if ctx.Done() != nil {
@@ -549,7 +549,7 @@ func (d *linkDialer) prepareWeb(ctx context.Context) {
 		} else {
 			proto.SetHTTP2(true)
 		}
-		tr := &http.Transport{ReadBufferSize: 32768, WriteBufferSize: 32768, Protocols: proto, HTTP2: h2Settings(), DialContext: d.webDial, TLSClientConfig: d.outerTLS(), TLSHandshakeTimeout: 6 * time.Second, IdleConnTimeout: 60 * time.Second}
+		tr := &http.Transport{ReadBufferSize: 16384, WriteBufferSize: 16384, Protocols: proto, HTTP2: h2Settings(), DialContext: d.webDial, TLSClientConfig: d.outerTLS(), TLSHandshakeTimeout: 6 * time.Second, IdleConnTimeout: 60 * time.Second}
 		if !cloudMode(d.mode) && d.mode != "h2c" {
 			tr.DialTLSContext = d.chromeDialTLS
 		}

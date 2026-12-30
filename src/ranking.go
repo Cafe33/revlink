@@ -120,7 +120,7 @@ var foreignNames = []string{"play.google.com", "www.microsoft.com", "www.apple.c
 var iranNames = []string{"www.digikala.com", "myket.ir", "divar.ir", "www.aparat.com"}
 
 func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
-	if !p.light && (prior != nil && p.profile != "Guard" || p.profile == "Full") {
+	if !p.light && p.profile != "Guard" {
 		if p.profile == "Quick" {
 			p.profile = "16quick"
 		} else {
@@ -259,13 +259,53 @@ const cloudScoutTicks byte = 4
 
 func testCloudPorts(mode string, prior *sample, reverse bool, ticks byte, try func(int, byte) (sample, error)) (sample, error) {
 	if prior == nil && ticks > cloudScoutTicks && ticks != liteTick && (reverse || mode != "cf-grpc") {
-		scout, err := scanCloud(mode, nil, reverse, func(port int) (sample, error) {
-			return try(port, cloudScoutTicks)
+		var candidates []sample
+		var stop error
+		_, err := scanCloud(mode, nil, reverse, func(port int) (sample, error) {
+			if stop != nil {
+				return sample{}, stop
+			}
+			r, e := try(port, cloudScoutTicks)
+			if deniedEdge(e) || errors.Is(e, context.Canceled) {
+				stop = e
+			}
+			r.Edge = port
+			if e != nil {
+				r = sample{Edge: port}
+			}
+			candidates = append(candidates, r)
+			return r, e
 		})
-		if err != nil {
-			return sample{}, err
+		if stop != nil {
+			return sample{}, stop
 		}
-		prior = &scout
+		orderRows(candidates)
+		if reverse {
+			n := 0
+			for _, c := range candidates {
+				if c.score() > 0 {
+					candidates[n] = c
+					n++
+				}
+			}
+			if n > 0 {
+				candidates = candidates[:n]
+			} else if len(candidates) > 2 {
+				candidates = candidates[:2]
+			}
+		}
+		var failures []error
+		for _, c := range candidates {
+			r, e := scanCloud(mode, &c, reverse, func(port int) (sample, error) { return try(port, ticks) })
+			if e == nil {
+				return r, nil
+			}
+			failures = append(failures, e)
+			if deniedEdge(e) || errors.Is(e, context.Canceled) {
+				break
+			}
+		}
+		return sample{}, errors.Join(append(failures, err)...)
 	}
 	return scanCloud(mode, prior, reverse, func(port int) (sample, error) {
 		return try(port, ticks)
@@ -388,7 +428,7 @@ func draw45(rows, rank, group []sample, light bool) {
 	}
 	routeFooter(rows, rank, group)
 }
-func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
+func (p pair) ranking(m *menuReader, domainName string, allowSSH ...bool) (sample, bool, error) {
 	unlock, err := testLock()
 	if err != nil {
 		return sample{}, false, err
@@ -401,6 +441,9 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 		fmt.Println("  Busy host / 200 ms single streams only. Full overrides protection.")
 	}
 	todo := p.probes(domainName)
+	if len(allowSSH) > 0 && allowSSH[0] && p.Compact && p.IP != "" && !p.cloud() && !p.light && p.profile != "Guard" {
+		todo = append(todo, probe{"ssh32", false})
+	}
 	root, e := os.MkdirTemp("", "rv45-")
 
 	if e != nil {
@@ -419,18 +462,20 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	} else if p.profile == "Guard" {
 		fmt.Println("  Existing traffic detected; avoiding parallel load.")
 	} else if p.profile == "Quick" {
-		fmt.Println("  Quick / 0.4s per direction / approximate rates")
+		fmt.Println("  Quick / 32 streams / approximate rates")
 	} else if p.ticks(20) == 60 {
 		fmt.Println("  Sustained / up to 1 GiB per direction per probe / shared bandwidth")
 	} else {
 		fmt.Println("  Full speed / multiple port trials / tests share bandwidth and may consume many GiB")
 	}
 	if p.profile == "Full" && !p.light {
-		fmt.Println("  16 streams per protocol / top 3 measured again")
+		fmt.Println("  32 streams per protocol / top 3 measured again")
 	} else if !p.light && p.profile != "Guard" {
-		fmt.Println("  Top 3: 16-stream confirmation. D shows capacity.")
+		fmt.Println("  32 streams per protocol. D shows capacity.")
 	}
-	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) { return p.candidate(v, domainName, root, prev) }, p.light, (p.profile == "Quick"))
+	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) {
+		return p.candidate(v, domainName, root, prev)
+	}, p.light, (p.profile == "Quick"))
 	p.call(selection{Mode: "pause"})
 	if len(rows) == 0 {
 		if len(notes) == 0 {
@@ -478,6 +523,13 @@ func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool
 			picks, err := m.customOrder(rows)
 			if err != nil {
 				return sample{}, false, err
+			}
+			for _, x := range picks {
+				if x.Mode == "ssh32" {
+					fmt.Println("  SSH is standalone only")
+					picks = nil
+					break
+				}
 			}
 			if len(picks) == 0 {
 				continue

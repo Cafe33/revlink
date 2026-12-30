@@ -61,9 +61,7 @@ func (p pair) launch(ctx context.Context, s selection, root, host string) (*live
 }
 
 func reverseCloudHandshakeWait(s selection) time.Duration {
-	if s.CloudScout {
-		return 6 * time.Second
-	}
+
 	return 18 * time.Second
 }
 
@@ -76,15 +74,12 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 	}
 	probe := len(s.Ports) == 0
 	ports := formatPorts(s.Ports)
-	pool := "8"
-	if s.Mode == "reality" {
-		pool = strconv.Itoa(max(8, min(16, readyCeiling)))
-	}
+	pool := "32"
 	if probe {
 		ports = "1"
 		pool = "1"
 		if s.Capacity {
-			pool = "17"
+			pool = "33"
 		}
 	}
 	key, e := base64.RawURLEncoding.DecodeString(s.Session)

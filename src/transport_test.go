@@ -19,7 +19,7 @@ import (
 
 func TestLinks(t *testing.T) {
 	for _, direct := range []bool{false, true} {
-		for _, mode := range append(append([]string{}, modes...), "bound") {
+		for _, mode := range append(append([]string{}, modes...), "bound", "ssh32") {
 			t.Run(fmt.Sprintf("direct=%v/%s", direct, mode), func(t *testing.T) {
 				if mode == "icmp" {
 					if err := icmpLoopbackReady(); err != nil {

@@ -11,16 +11,30 @@ var largeInUse atomic.Int64
 
 const recordBytes = 16 << 10
 
+const denseBytes = 32 << 10
+const denseThreshold = 48
+
+var densePool = sync.Pool{New: func() any { b := make([]byte, denseBytes); return &b }}
 var recordPool = sync.Pool{New: func() any { b := make([]byte, recordBytes); return &b }}
 
 // Pack more busy TLS streams into the existing scratch budget.
 func borrowPayload() *[]byte {
+	return borrowSized(false, false)
+}
+func borrowSized(compact, tlsRead bool) *[]byte {
 	limit := scratchLimit.Load()
-	if !constrained.Load() && largeInUse.Load() < limit/2 {
-		if largeInUse.Add(int64(copyBytes)) <= limit {
-			return relayBuffers.Get().(*[]byte)
+	if !tlsRead && !constrained.Load() && largeInUse.Load() < limit/2 {
+		if compact && copyBytes > denseBytes {
+			if largeInUse.Add(denseBytes) <= limit {
+				return densePool.Get().(*[]byte)
+			}
+			largeInUse.Add(-denseBytes)
+		} else {
+			if largeInUse.Add(int64(copyBytes)) <= limit {
+				return relayBuffers.Get().(*[]byte)
+			}
+			largeInUse.Add(-int64(copyBytes))
 		}
-		largeInUse.Add(-int64(copyBytes))
 	}
 	if largeInUse.Add(recordBytes) <= limit {
 		return recordPool.Get().(*[]byte)
@@ -35,11 +49,19 @@ type scratch struct {
 	skip      int
 }
 
+var idlePool = sync.Pool{New: func() any { b := make([]byte, 1024); return &b }}
+
+func idleScratch() scratch    { return scratch{p: idlePool.Get().(*[]byte)} }
 func acquireScratch() scratch { return scratch{p: smallBuffers.Get().(*[]byte)} }
 func (s *scratch) put() {
-	if len(*s.p) == copyBytes {
+	if len(*s.p) == 1024 {
+		idlePool.Put(s.p)
+	} else if len(*s.p) == copyBytes {
 		relayBuffers.Put(s.p)
 		largeInUse.Add(-int64(copyBytes))
+	} else if len(*s.p) == denseBytes {
+		densePool.Put(s.p)
+		largeInUse.Add(-denseBytes)
 	} else if len(*s.p) == recordBytes {
 		recordPool.Put(s.p)
 		largeInUse.Add(-recordBytes)
@@ -48,14 +70,25 @@ func (s *scratch) put() {
 	}
 	s.p = nil
 }
-func (s *scratch) adjust(n int) {
+func (s *scratch) adjust(n int) { s.adjustRead(n, false) }
+
+// A TLS Read returns at most one plaintext record. A larger buffer here
+// pins memory without coalescing any additional records.
+func (s *scratch) adjustRead(n int, tlsRead bool) {
+	if len(*s.p) == 1024 {
+		if n == 1024 {
+			s.put()
+			*s = acquireScratch()
+		}
+		return
+	}
 	if len(*s.p) >= recordBytes {
 		if n <= 2048 {
 			s.cold++
 		} else {
 			s.cold = 0
 		}
-		if s.cold >= 3 || (constrained.Load() && len(*s.p) > recordBytes) {
+		if s.cold >= 3 || (len(*s.p) > recordBytes && constrained.Load()) || (len(*s.p) > denseBytes && inFlight.Load() >= denseThreshold) {
 			s.put()
 			*s = acquireScratch()
 		}
@@ -78,7 +111,8 @@ func (s *scratch) adjust(n int) {
 		return
 	}
 	s.hot = 0
-	buf := borrowPayload()
+	// Blocking reads may hold this buffer throughout a long idle period.
+	buf := borrowSized(inFlight.Load() >= denseThreshold, tlsRead)
 	if buf == nil {
 		s.skip = 8
 		return
@@ -87,7 +121,7 @@ func (s *scratch) adjust(n int) {
 	s.p = buf
 }
 func webCopy(dst io.Writer, src io.Reader) error {
-	s := acquireScratch()
+	s := idleScratch()
 	defer s.put()
 	for {
 		n, e := src.Read(*s.p)
