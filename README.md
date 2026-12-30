@@ -1,6 +1,6 @@
-# RevLink 4.5.39 | Linux
+# RevLink 4.5.40 | Linux
 
-4.5.39 uses 32 streams for SNI speed checks and smaller HTTP/2 buffers. Allow up to 512 MiB per name plus overhead.
+4.5.40 uses 32 streams for SNI speed checks and smaller HTTP/2 buffers. Allow up to 512 MiB per name plus overhead.
 
 On hosts with RevLink installed, the GitHub one-line installer opens the existing menu. Press **u** in the menu to request an upgrade. Running the local package installer explicitly installs its bundled version.
 
@@ -172,4 +172,7 @@ For RV45, supported host firewall backends (firewalld, nft inet filter input, ip
 Tests include loopback transfers, simulated port scoring, firewall command mocks and HTTP errors. No live Cloudflare, Linux service management, provider ACL or phone test was conducted.
 
 ## Direct SSH :22
-Use the same fresh pairing code with 4.5.39 on both hosts. Select SSH :22 in the route table for a standalone tunnel. The embedded server needs free TCP 22 on Kharej. Keep administrative sshd running. If occupied, choose another route. The benchmark uses 32 streams.
+Use the same fresh pairing code with 4.5.40 on both hosts. Select SSH :22 in the route table for a standalone tunnel. The embedded server needs free TCP 22 on Kharej. Keep administrative sshd running. If occupied, choose another route. The benchmark uses 32 streams.
+
+## Route controls
+In the Linux terminal press s to skip or q to pick from completed tests. On Iran open an active tunnel and press w to test one route before confirming a switch.

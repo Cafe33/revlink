@@ -136,6 +136,9 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 	}
 }
 func socketMeasure(path, mode string, ticks byte) (sample, error) {
+	return socketMeasureCtx(context.Background(), path, mode, ticks)
+}
+func socketMeasureCtx(ctx context.Context, path, mode string, ticks byte) (sample, error) {
 	r := sample{Mode: mode, Path: label(mode), Reverse: true}
 	if ticks == 71 || ticks == 72 {
 		return parallelCapacity(r, ticks, func() (net.Conn, error) {
@@ -143,6 +146,7 @@ func socketMeasure(path, mode string, ticks byte) (sample, error) {
 			if e != nil {
 				return nil, e
 			}
+			context.AfterFunc(ctx, func() { c.Close() })
 			c.SetDeadline(time.Now().Add(20 * time.Second))
 			if e = putByte(c, 33); e != nil {
 				c.Close()
@@ -156,6 +160,7 @@ func socketMeasure(path, mode string, ticks byte) (sample, error) {
 		return r, e
 	}
 	defer c.Close()
+	defer context.AfterFunc(ctx, func() { c.Close() })()
 	c.SetDeadline(time.Now().Add(29 * time.Second))
 	if e = putByte(c, 33); e != nil {
 		return r, e
@@ -193,6 +198,9 @@ func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks by
 	}
 	until := time.Now().Add(wait)
 	for {
+		if ctx.Err() != nil {
+			return r, ctx.Err()
+		}
 		select {
 		case e := <-done:
 			done <- e
@@ -219,9 +227,12 @@ func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks by
 	if edge > 0 {
 		defer p.call(selection{Mode: "pause"})
 	}
-	return socketMeasure(sock, mode, ticks)
+	return socketMeasureCtx(ctx, sock, mode, ticks)
 }
 func (p pair) testDirection(mode, name, root string, reverse bool) (sample, error) {
+	return p.testDirectionCtx(context.Background(), mode, name, root, reverse)
+}
+func (p pair) testDirectionCtx(ctx context.Context, mode, name, root string, reverse bool) (sample, error) {
 	if nativeLink(mode) {
 		cleanup, e := greStart(p.Pin, p.IP, true, mode)
 		if e != nil {
@@ -231,13 +242,13 @@ func (p pair) testDirection(mode, name, root string, reverse bool) (sample, erro
 		p.GRE, _, _, _ = greEnds(p.Pin)
 	}
 	if reverse {
-		return p.reverseTest(context.Background(), mode, name, root, p.ticks(20))
+		return p.reverseTest(ctx, mode, name, root, p.ticks(20))
 	}
 	if e := p.call(selection{Mode: mode, SNI: name}); e != nil {
 		return sample{}, e
 	}
 	key, _ := base64.RawURLEncoding.DecodeString(p.Token)
-	return measure(context.Background(), mode, p.addr(mode), name, p.Pin, key, p.ticks(20))
+	return measure(ctx, mode, p.addr(mode), name, p.Pin, key, p.ticks(20))
 }
 func direction(b bool) string {
 	if b {

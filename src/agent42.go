@@ -40,6 +40,7 @@ type pair struct {
 	FallbackPort        int    `json:",omitempty"`
 	viaCF               bool
 	profile             string
+	tested              *[]routeStat
 }
 type activeKey struct{}
 type selection struct {

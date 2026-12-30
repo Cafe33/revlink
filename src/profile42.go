@@ -239,6 +239,7 @@ func measure(ctx context.Context, m, addr, name, pin string, key []byte, ticks b
 			if e != nil {
 				return nil, e
 			}
+			context.AfterFunc(ctx, func() { c.Close() })
 			c.SetDeadline(time.Now().Add(20 * time.Second))
 			if _, e = c.Write(append(append([]byte{}, linkProof(c, m, key)...), 84)); e != nil {
 				c.Close()
@@ -252,6 +253,7 @@ func measure(ctx context.Context, m, addr, name, pin string, key []byte, ticks b
 		return r, fmt.Errorf("connect %s: %w", addr, e)
 	}
 	defer c.Close()
+	defer context.AfterFunc(ctx, func() { c.Close() })()
 	c.SetDeadline(time.Now().Add(21 * time.Second))
 	if _, e = c.Write(append(append([]byte{}, linkProof(c, m, key)...), 84)); e != nil {
 		return r, e

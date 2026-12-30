@@ -20,6 +20,7 @@ func liveRanking(todo []probe, test func(probe, *sample) (sample, error), light 
 				header("Link benchmark")
 			}
 			fmt.Print(liveTable(todo, results, v, step, total, status))
+			fmt.Println("  [s] Skip current    [q] Finish & choose completed routes")
 		} else {
 			fmt.Printf("  %2d/%d  %-32s ", step, total, status)
 		}

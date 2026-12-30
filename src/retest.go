@@ -38,6 +38,11 @@ func (p pair) saveRoute(root string, s *selection) error {
 	if p.ctrl > 0 {
 		p.Base = p.ctrl
 	}
+	if p.tested != nil {
+		if err := persist(filepath.Join(root, "tested.json"), *p.tested); err != nil {
+			return err
+		}
+	}
 	return persist(filepath.Join(root, "retest.json"), savedRoute{p.encode(), p.renew, p.domainName, p.back, p.viaCF})
 }
 func storedRoute(root string) (pair, error) {
@@ -52,6 +57,9 @@ func storedRoute(root string) (pair, error) {
 	p, e := parseCode(v.Code, true)
 	if e != nil || !p.Split || !validRenew(v.Secret) {
 		return pair{}, errors.New("invalid saved pairing")
+	}
+	if buf, err := os.ReadFile(filepath.Join(root, "tested.json")); err == nil {
+		json.Unmarshal(buf, &p.tested)
 	}
 	p.renew = v.Secret
 	p.domainName = v.Domain

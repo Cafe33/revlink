@@ -122,7 +122,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.5.39"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.5.40"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -229,6 +229,9 @@ func panelDetail(p panelRow) {
 				fmt.Printf("  %38s%s\n", "", muted(name))
 			}
 		}
+		if p.state == "active" {
+			fmt.Println("  " + panelKey("w", "Switch protocol / test one route"))
+		}
 		fmt.Println("  " + panelKey("t", "Test & replace active tunnel") + "          " + muted("Keep customer ports"))
 		fmt.Println("  " + panelKey("f", "Recover with fresh Kharej code"))
 	}
@@ -292,6 +295,11 @@ func (m *menuReader) inspectPanel(r record) error {
 			if e == nil {
 				continue
 			}
+		case "w":
+			if r.Entry {
+				return m.switchProtocol(r)
+			}
+			continue
 		case "t":
 			if !r.Entry {
 				e = m.kharejCode(r)

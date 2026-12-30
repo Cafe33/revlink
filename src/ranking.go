@@ -120,6 +120,9 @@ var foreignNames = []string{"play.google.com", "www.microsoft.com", "www.apple.c
 var iranNames = []string{"www.digikala.com", "myket.ir", "divar.ir", "www.aparat.com"}
 
 func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
+	return p.candidateCtx(context.Background(), v, domainName, root, prior)
+}
+func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string, prior *sample) (sample, error) {
 	if !p.light && p.profile != "Guard" {
 		if p.profile == "Quick" {
 			p.profile = "16quick"
@@ -134,19 +137,22 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		}
 	}
 	if p.cloud() {
-		s, e := p.testDirection(v.m, domainName, root, false)
+		s, e := p.testDirectionCtx(ctx, v.m, domainName, root, false)
 		s.Name = domainName
 		return s, e
 	}
 	if cloudMode(v.m) && v.rev {
 		return testCloudPorts(v.m, prior, true, p.ticks(20), func(port int, ticks byte) (sample, error) {
-			r, e := p.reverseTest(context.Background(), v.m, p.IranCF, root, ticks, port)
+			if ctx.Err() != nil {
+				return sample{}, ctx.Err()
+			}
+			r, e := p.reverseTest(ctx, v.m, p.IranCF, root, ticks, port)
 			r.Name = p.IranCF
 			return r, e
 		})
 	}
 	if cloudMode(v.m) {
-		if _, err := liveEdges(context.Background(), domainName); err != nil {
+		if _, err := liveEdges(ctx, domainName); err != nil {
 			return sample{}, err
 		}
 		key, err := base64.RawURLEncoding.DecodeString(p.Token)
@@ -154,6 +160,9 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 			return sample{}, err
 		}
 		return testCloudPorts(v.m, prior, false, p.ticks(20), func(port int, ticks byte) (sample, error) {
+			if ctx.Err() != nil {
+				return sample{}, ctx.Err()
+			}
 			if tty {
 				fmt.Printf("\r  %s / testing origin %d   ", label(v.m), port)
 			} else {
@@ -163,13 +172,13 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 				return sample{}, err
 			}
 			defer p.call(selection{Mode: "pause"})
-			r, err := measure(context.Background(), v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, ticks)
+			r, err := measure(ctx, v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, ticks)
 			r.Name = domainName
 			return r, err
 		})
 	}
 	if v.m != "reality" {
-		return p.testDirection(v.m, "", root, v.rev)
+		return p.testDirectionCtx(ctx, v.m, "", root, v.rev)
 	}
 	names := foreignNames
 	if v.rev {
@@ -191,14 +200,17 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 	var best sample
 	var faults []error
 	for _, name := range names {
+		if ctx.Err() != nil {
+			return sample{}, ctx.Err()
+		}
 		var s sample
 		var e error
 		if v.rev {
-			s, e = p.reverseTest(context.Background(), v.m, name, root, ticks)
+			s, e = p.reverseTest(ctx, v.m, name, root, ticks)
 		} else {
 			if e = p.call(selection{Mode: v.m, SNI: name}); e == nil {
 				key, _ := base64.RawURLEncoding.DecodeString(p.Token)
-				s, e = measure(context.Background(), v.m, p.addr(v.m), name, p.Pin, key, ticks)
+				s, e = measure(ctx, v.m, p.addr(v.m), name, p.Pin, key, ticks)
 			}
 		}
 		if e != nil {
@@ -224,6 +236,10 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	for i, v := range todo {
 		progress(i, len(todo)+3, direction(v.rev)+" / "+label(v.m))
 		r, e := test(v, nil)
+		if e == errFinish {
+			orderRows(rows)
+			return rows, notes
+		}
 		if e != nil || r.score() <= 0 {
 			notes = append(notes, fmt.Sprintf("%s %s: %v", direction(v.rev), label(v.m), e))
 			continue
@@ -237,6 +253,10 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	for i, x := range rows[:k] {
 		progress(len(todo)+i, len(todo)+k, "Retest / "+pretty(x))
 		y, e := test(probe{x.Mode, x.Reverse}, &x)
+		if e == errFinish {
+			final = append(final, rows[i:k]...)
+			break
+		}
 		if e != nil || y.score() <= 0 {
 			final = append(final, x)
 			notes = append(notes, fmt.Sprintf("Retest failed %s: %v", pretty(x), e))
@@ -435,7 +455,8 @@ func draw45(rows, rank, group []sample, light bool) {
 	}
 	routeFooter(rows, rank, group)
 }
-func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
+func (orig *pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
+	p := *orig
 	unlock, err := testLock()
 	if err != nil {
 		return sample{}, false, err
@@ -478,7 +499,7 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 		fmt.Println("  32 streams per protocol. D shows capacity.")
 	}
 	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) {
-		return p.candidate(v, domainName, root, prev)
+		return controlled(func(ctx context.Context) (sample, error) { return p.candidateCtx(ctx, v, domainName, root, prev) })
 	}, p.light, (p.profile == "Quick"))
 	p.call(selection{Mode: "pause"})
 	if len(rows) == 0 {
@@ -493,6 +514,9 @@ func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	var group []sample
 	if p.Iran != "" {
 		group = groupOptions(rows)
+	}
+	for _, x := range rows {
+		orig.remember(x)
 	}
 	return m.chooseRank(rows, group, notes, p.light, p.profile == "Quick")
 }
