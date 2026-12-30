@@ -2,11 +2,13 @@ package main
 
 import (
 	"io"
+	"os"
 	"sync"
 	"sync/atomic"
 )
 
 // Bound live large scratch buffers, independent of connection count.
+var quiet460 = os.Getenv("REVLINK_QUIET_SHRINK") == "1"
 var largeInUse atomic.Int64
 
 const recordBytes = 16 << 10
@@ -100,6 +102,17 @@ func (s *scratch) adjustRead(n int, tlsRead bool) {
 			}
 		}
 		return
+	}
+	// Return quiet streams to the initial pool without shrinking on a short burst.
+	if quiet460 && n < 512 {
+		s.cold++
+		if s.cold >= 8 {
+			s.put()
+			*s = idleScratch()
+			return
+		}
+	} else {
+		s.cold = 0
 	}
 	if s.skip > 0 {
 		s.skip--

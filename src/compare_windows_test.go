@@ -34,7 +34,7 @@ func TestHTTP4532Load(t *testing.T) {
 	}
 	defer l.Close()
 	const dataSize = 16 << 20
-	const streams = 16
+	const streams = 32
 	go func() {
 		for {
 			c, e := l.Accept()

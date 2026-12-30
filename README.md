@@ -1,10 +1,12 @@
-# RevLink 4.5.42 | Linux
+# RevLink 4.6.0 | Linux
 
-4.5.42 changes relay buffer promotion, Linux TCP reads and Cloudflare write batching. Throughput depends on the route and workload.
+gRPC frame pooling is enabled. Set REVLINK_ADAPTIVE=1 for adaptive route ordering or REVLINK_QUIET_SHRINK=1 to shrink buffers after repeated small reads. Both flags default to off and are read at process start. [Optional experimental CLI modes](MODES.md) require manual setup. Existing groups remain separate.
+
+4.5.42 introduced changes to relay buffer promotion, Linux TCP reads and Cloudflare write batching. Throughput depends on the route and workload.
 
 Optional Linux swap (root, ext4 or XFS only): bash swap.sh on adds a system-wide 1 GiB swap file for this boot. Use bash swap.sh off to remove it. Swap is slower than RAM. The installer does not enable it.
 
-4.5.42 uses 32 streams for SNI speed checks and smaller HTTP/2 buffers. Allow up to 512 MiB per name plus overhead.
+4.6.0 uses 32 streams for SNI speed checks and smaller HTTP/2 buffers. Allow up to 512 MiB per name plus overhead.
 
 On hosts with RevLink installed, the GitHub one-line installer opens the existing menu. Press **u** in the menu to request an upgrade. Running the local package installer explicitly installs its bundled version.
 
@@ -176,7 +178,7 @@ For RV45, supported host firewall backends (firewalld, nft inet filter input, ip
 Tests include loopback transfers, simulated port scoring, firewall command mocks and HTTP errors. No live Cloudflare, Linux service management, provider ACL or phone test was conducted.
 
 ## Direct SSH :22
-Use the same fresh pairing code with 4.5.42 on both hosts. Select SSH :22 in the route table for a standalone tunnel. The embedded server needs free TCP 22 on Kharej. Keep administrative sshd running. If occupied, choose another route. The benchmark uses 32 streams.
+Use the same fresh pairing code with 4.6.0 on both hosts. Select SSH :22 in the route table for a standalone tunnel. The embedded server needs free TCP 22 on Kharej. Keep administrative sshd running. If occupied, choose another route. The benchmark uses 32 streams.
 
 ## Route controls
 In the Linux terminal press s to skip or q to pick from completed tests. On Iran open an active tunnel and press w to test one route before confirming a switch.

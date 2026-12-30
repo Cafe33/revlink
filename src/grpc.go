@@ -36,12 +36,19 @@ func (g rpcWriter) Write(b []byte) (int, error) {
 		defer smallRPC.Put(frame)
 		return g.frame(b, frame[:])
 	}
+	if len(b) <= recordBytes {
+		frame := recordRPC.Get().(*[recordBytes + 10]byte)
+		n, err := g.frame(b, frame[:])
+		recordRPC.Put(frame)
+		return n, err
+	}
 	frame := rpcFrames.Get().(*[rpcLimit + 10]byte)
 	defer rpcFrames.Put(frame)
 	return g.frame(b, frame[:])
 }
 
 var smallRPC = sync.Pool{New: func() any { return new([4106]byte) }}
+var recordRPC = sync.Pool{New: func() any { return new([recordBytes + 10]byte) }}
 
 func (g rpcWriter) frame(b, frame []byte) (int, error) {
 	frame[0] = 0

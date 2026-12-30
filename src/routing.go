@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"os"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -12,7 +13,11 @@ import (
 
 const routeBudget = 8 * time.Second
 
+var adaptive460 = os.Getenv("REVLINK_ADAPTIVE") == "1"
+
 type lane struct {
+	delay                   atomic.Int64
+	sampled                 atomic.Int64
 	queues                  map[int]*edgeQueue
 	retry                   atomic.Int64
 	streak                  atomic.Uint32
@@ -155,7 +160,7 @@ func saturated(c net.Conn, ctx context.Context) {
 		l.capacityUntil.Store(time.Now().Add(250 * time.Millisecond).UnixNano())
 	}
 }
-func orderLoaded(active []*lane, now int64) {
+func orderLoaded(active []*lane, now int64) int {
 	// Sample each lane once. A second load can change class mid-sort.
 	normal := 0
 	for i, l := range active {
@@ -168,6 +173,7 @@ func orderLoaded(active []*lane, now int64) {
 		}
 		normal++
 	}
+	return normal
 }
 func routeOne(ctx context.Context, c net.Conn, port int, lanes []*lane) bool {
 	end := time.Now().Add(routeBudget)
@@ -191,7 +197,10 @@ func routeOne(ctx context.Context, c net.Conn, port int, lanes []*lane) bool {
 	for i, j := n, len(lanes)-1; i < j; i, j = i+1, j-1 {
 		order[i], order[j] = order[j], order[i]
 	}
-	orderLoaded(order[:n], now)
+	eligible := orderLoaded(order[:n], now)
+	if adaptive460 && eligible > 1 {
+		prefer460(order[:eligible], now)
+	}
 nextLane:
 	for i, l := range order[:len(lanes)] {
 		if ctx.Err() != nil || time.Until(end) <= 0 {
@@ -267,6 +276,9 @@ func (l *lane) probe(ctx context.Context) bool {
 		return false
 	}
 	l.rtt.Store(max(1, int64(v.RTT*1000)))
+	if adaptive460 {
+		l.record460(l.rtt.Load(), time.Now().UnixNano())
+	}
 	return true
 }
 func (l *lane) monitor(ctx context.Context, index int) {

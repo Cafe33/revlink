@@ -88,6 +88,10 @@ func main() {
 			return
 		}
 		err = cleanRules(filepath.Join(stateRoot, os.Args[2]))
+	case "multi-entry":
+		err = multiEntry(ctx, os.Args[2:])
+	case "split-entry", "split-exit":
+		err = splitRun(ctx, os.Args[1] == "split-exit", os.Args[2:])
 	case "group-entry":
 		if len(os.Args) != 3 {
 			return
@@ -104,7 +108,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.42")
+		fmt.Println("RevLink v4.6.0")
 	case "ssh32-target":
 		err = sshTarget32(os.Stdout)
 	case "ssh32":
