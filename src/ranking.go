@@ -181,6 +181,13 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 		ticks = 20
 	}
 	ticks = p.ticks(ticks)
+	if v.m == "ssh22" {
+		ticks = 71
+		if p.profile == "Full" {
+			ticks = 72
+		}
+		names = []string{""}
+	}
 	var best sample
 	var faults []error
 	for _, name := range names {
@@ -428,7 +435,7 @@ func draw45(rows, rank, group []sample, light bool) {
 	}
 	routeFooter(rows, rank, group)
 }
-func (p pair) ranking(m *menuReader, domainName string, allowSSH ...bool) (sample, bool, error) {
+func (p pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
 	unlock, err := testLock()
 	if err != nil {
 		return sample{}, false, err
@@ -441,9 +448,6 @@ func (p pair) ranking(m *menuReader, domainName string, allowSSH ...bool) (sampl
 		fmt.Println("  Busy host / 200 ms single streams only. Full overrides protection.")
 	}
 	todo := p.probes(domainName)
-	if len(allowSSH) > 0 && allowSSH[0] && p.Compact && p.IP != "" && !p.cloud() && !p.light && p.profile != "Guard" {
-		todo = append(todo, probe{"ssh32", false})
-	}
 	root, e := os.MkdirTemp("", "rv45-")
 
 	if e != nil {
@@ -525,7 +529,7 @@ func (m *menuReader) chooseRank(rows, group []sample, notes []string, light bool
 				return sample{}, false, err
 			}
 			for _, x := range picks {
-				if x.Mode == "ssh32" {
+				if x.Mode == "ssh32" || x.Mode == "ssh22" {
 					fmt.Println("  SSH is standalone only")
 					picks = nil
 					break
@@ -564,6 +568,13 @@ func (p pair) probes(domainName string) []probe {
 	}
 	if p.Split && p.IranCF != "" {
 		todo = append(todo, probe{"cf-ws", true}, probe{"cf-grpc", true})
+	}
+	if !p.viaCF && p.Compact && p.IP != "" && !p.cloud() {
+		i := 0
+		for i < len(todo) && !todo[i].rev {
+			i++
+		}
+		todo = append(todo[:i:i], append([]probe{{"ssh22", false}}, todo[i:]...)...)
 	}
 	return todo
 }

@@ -1,6 +1,6 @@
-# RevLink 4.5.38 | Linux
+# RevLink 4.5.39 | Linux
 
-4.5.38 uses 32 streams for SNI speed checks and smaller HTTP/2 buffers. Allow up to 512 MiB per name plus overhead.
+4.5.39 uses 32 streams for SNI speed checks and smaller HTTP/2 buffers. Allow up to 512 MiB per name plus overhead.
 
 On hosts with RevLink installed, the GitHub one-line installer opens the existing menu. Press **u** in the menu to request an upgrade. Running the local package installer explicitly installs its bundled version.
 
@@ -170,3 +170,6 @@ ICMP + TLS is available in the benchmark and as `--transport icmp` for `portal`,
 Set a proxied DNS record to your foreign server and enable WebSockets and gRPC as appropriate. For strict origin TLS, provision a valid certificate and private key at /etc/revlink-v42/cloudflare/HOST/cert.pem and key.pem. Protect the key. The built-in fallback certificate is self-signed. Keep your security policy intact.
 For RV45, supported host firewall backends (firewalld, nft inet filter input, iptables) add scoped runtime rules during trials and on active listeners. Cloudflare origin rules allow only the bundled Cloudflare IPv4 prefixes. Cleanup removes the tracked rules on close. No provider firewall changes. Check the journal for firewall failures. Rules previously created by hand are not removed. Diagnostics: bash ports.sh your.hostname (HEAD only), bash test.sh --host your.hostname (TLS on 443 only). 
 Tests include loopback transfers, simulated port scoring, firewall command mocks and HTTP errors. No live Cloudflare, Linux service management, provider ACL or phone test was conducted.
+
+## Direct SSH :22
+Use the same fresh pairing code with 4.5.39 on both hosts. Select SSH :22 in the route table for a standalone tunnel. The embedded server needs free TCP 22 on Kharej. Keep administrative sshd running. If occupied, choose another route. The benchmark uses 32 streams.

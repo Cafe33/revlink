@@ -121,7 +121,7 @@ func listenTransport(parent context.Context, mode, addr string, cfg *tls.Config,
 		return nil, e
 	}
 	var auto *sshAutoConfig
-	if mode == "ssh32" {
+	if mode == "ssh32" || mode == "ssh22" {
 		auto, e = autoSSH(token)
 		if e != nil {
 			ln.Close()
@@ -180,7 +180,7 @@ func newLinkDialer(ctx context.Context, mode, peer string, t tls.Dialer, token [
 	t.Config = t.Config.Clone()
 	t.Config.DynamicRecordSizingDisabled = !cloudMode(mode)
 	d := &linkDialer{mode: mode, tcp: t}
-	if mode == "ssh32" {
+	if mode == "ssh32" || mode == "ssh22" {
 		a, e := autoSSH(token)
 		if e != nil {
 			return nil, e

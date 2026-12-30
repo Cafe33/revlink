@@ -21,6 +21,9 @@ const compactSpan = 5
 const compactMaxBase = 65535 - compactSpan + 1
 
 func (p pair) port(m string, rev bool) int {
+	if m == "ssh22" {
+		return 22
+	}
 	if m == "control" {
 		return p.Base
 	}

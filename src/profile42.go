@@ -77,6 +77,9 @@ func (s sample) score() float64 {
 	return 2 / (1/s.Down + 1/s.Up) / (1 + (s.RTT+2*s.Jitter)/150)
 }
 func label(m string) string {
+	if m == "ssh22" {
+		return "SSH :22"
+	}
 	if m == "ssh32" {
 		return "SSH Auto"
 	}

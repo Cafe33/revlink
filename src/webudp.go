@@ -21,7 +21,7 @@ import (
 var modes = []string{"tcp", "game", "ws", "wss", "http", "https", "h2c", "grpc", "reality", "udp", "udp-hop", "icmp"}
 
 func validMode(m string) bool {
-	if m == "ssh32" || cloudMode(m) || m == "bound" || nativeLink(m) {
+	if m == "ssh32" || m == "ssh22" || cloudMode(m) || m == "bound" || nativeLink(m) {
 		return true
 	}
 	for _, v := range modes {

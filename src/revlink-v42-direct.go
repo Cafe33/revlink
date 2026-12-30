@@ -47,7 +47,7 @@ func servePrepared(ctx context.Context, args []string, ready chan<- struct{}) er
 		if err != nil {
 			return errors.New("ICMP link address must be IPv4 host:port")
 		}
-	} else if err != nil || portErr != nil || (!validLinkPort(port) && !cloudMode(*transport)) {
+	} else if err != nil || portErr != nil || (!validLinkPort(port) && !cloudMode(*transport) && !(*transport == "ssh22" && port == 22)) {
 		return errors.New("direct link port must be 10000..65535")
 	}
 	ports, err := parsePorts(*rawPorts)

@@ -20,7 +20,7 @@ func groupOptions(rows []sample) []sample {
 	ports := map[[2]int]bool{}
 	native := false
 	for _, x := range rows {
-		if x.Mode == "ssh32" {
+		if x.Mode == "ssh32" || x.Mode == "ssh22" {
 			continue
 		}
 		key := [2]int{x.Edge, 0}
