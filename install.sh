@@ -22,9 +22,9 @@ if [[ -x "$target" && "${1-}" != --update ]] && (( ! legacy_menu_update )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v4540-linux-amd64'; sha256='164d0d9ae97e513214e001fb7b0936cb7737ef8d28b7eee2119b250ed2fde758' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v4540-linux-arm64'; sha256='9188e3644c20c186ab390f29d239795548819b2a7da02461baf70015a0f34cd2' ;;
-  Linux/armv7l) binary='revlink-v4540-linux-armv7'; sha256='3c96fa34e847dc181eef0968f2be4d3a1d16e743ceaebded419bb960056aeddb' ;;
+  Linux/x86_64) binary='revlink-v4542-linux-amd64'; sha256='cf858060aac5e11dd39609d64b7969ce0cb52ac0e18944cba4ef46ba119d171d' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v4542-linux-arm64'; sha256='9636b54132d095e3950a4e619e168a24a206e92f0cd204e668b6e9a03f29fc51' ;;
+  Linux/armv7l) binary='revlink-v4542-linux-armv7'; sha256='058e9b6020bc92eeab53ec27adeeef04bf8e2d8afd67bd29b5a376cd65c94fa3' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -44,7 +44,7 @@ command -v ip >/dev/null || echo 'GRE needs iproute2.'
 command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 actual=$("$staged" version)
-[[ "$actual" == 'RevLink v4.5.40' ]] || { echo "Version mismatch" >&2; exit 1; }
+[[ "$actual" == 'RevLink v4.5.42' ]] || { echo "Version mismatch" >&2; exit 1; }
 command -v flock >/dev/null || { echo 'Install util-linux for flock' >&2; exit 1; }
 exec 9>"$directory/.upgrade.lock"
 flock -n 9 || { echo 'Another upgrade is running' >&2; exit 1; }
@@ -148,7 +148,7 @@ exec 9>&-
 echo "Managed services refreshed: ${#touched[@]}"
 
 
-printf '\nInstalled RevLink v4.5.40 for %s.\n' "$(uname -m)"
+printf '\nInstalled RevLink v4.5.42 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi

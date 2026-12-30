@@ -156,17 +156,18 @@ func saturated(c net.Conn, ctx context.Context) {
 	}
 }
 func orderLoaded(active []*lane, now int64) {
-	var ranked [3]*lane
-	n := 0
-	for pass := 0; pass < 2; pass++ {
-		for _, l := range active {
-			if (l.capacityUntil.Load() > now || l.pending.Load() >= 64) == (pass == 1) {
-				ranked[n] = l
-				n++
-			}
+	// Sample each lane once. A second load can change class mid-sort.
+	normal := 0
+	for i, l := range active {
+		if l.capacityUntil.Load() > now || l.pending.Load() >= 64 {
+			continue
 		}
+		if normal != i {
+			copy(active[normal+1:i+1], active[normal:i])
+			active[normal] = l
+		}
+		normal++
 	}
-	copy(active, ranked[:n])
 }
 func routeOne(ctx context.Context, c net.Conn, port int, lanes []*lane) bool {
 	end := time.Now().Add(routeBudget)

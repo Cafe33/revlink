@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/gorilla/websocket"
+	"io"
 	"net"
 	"net/http"
 	"net/netip"
@@ -201,11 +202,18 @@ func (h *edgeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	go func() { webCopy(b, &rpcReader{r: r.Body}); b.Close() }()
+	var source io.Reader = b
+	if !control {
+		queue := newEdgeBatch()
+		defer queue.Close()
+		go func() { queue.finish(webCopy(queue, b)) }()
+		source = queue
+	}
 	dst := rpcWriter{w}
 	buf := acquireScratch()
 	defer buf.put()
 	for {
-		n, e := b.Read(*buf.p)
+		n, e := source.Read(*buf.p)
 		if n > 0 {
 			rc.SetWriteDeadline(time.Now().Add(20 * time.Second))
 			if _, err := dst.Write((*buf.p)[:n]); err != nil || rc.Flush() != nil {

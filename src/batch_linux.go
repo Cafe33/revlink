@@ -87,15 +87,8 @@ func tcpCopy(src net.Conn, w *trackedWriter) (bool, error) {
 			if n != r.n {
 				return true, io.ErrShortWrite
 			}
-			// Avoid slab accounting and oversized reads when tiny messages arrive after idle.
-			if n <= 2048 {
-				r.small = true
-			} else if n >= 3072 {
-				r.small = false
-				if len(*r.buf.p) == 4096 {
-					r.buf.adjust(n)
-				}
-			}
+			r.small = n < 2048
+			r.buf.adjust(n)
 		}
 		if r.e == io.EOF {
 			return true, nil

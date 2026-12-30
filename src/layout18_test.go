@@ -11,7 +11,7 @@ import (
 func TestLayout18(t *testing.T) {
 	p := pair{Split: true, Compact: true, Base: 42924, IP: "192.0.2.1", Iran: "198.51.100.2", IranCF: "ir.example.org", FallbackHost: "de.example.org", FallbackPort: 8443, Until: 1798277110}
 	list := p.probes(p.FallbackHost)
-	if len(list) != 34 {
+	if len(list) != 35 {
 		t.Fatal(len(list))
 	}
 	var rank []sample
@@ -35,7 +35,7 @@ func TestLayout18(t *testing.T) {
 			}
 		}
 	}
-	rank[0], rank[32] = rank[32], rank[0]
+	rank[0], rank[33] = rank[33], rank[0]
 	f, e := os.CreateTemp(t.TempDir(), "layout")
 	if e != nil {
 		t.Fatal(e)
@@ -65,7 +65,7 @@ func TestLayout18(t *testing.T) {
 			t.Errorf("%d: %s", utf8.RuneCountInString(line), line)
 		}
 	}
-	for _, want := range []string{"\n" + p.encode() + "\n", "TOP 3", "BEST", "Reverse CF WSS :8443", "[35]", "[36]", "ICMP + TLS", "6001,5050,6036", "CONNECTED", " > ", "[L] Logs"} {
+	for _, want := range []string{"\n" + p.encode() + "\n", "TOP 3", "BEST", "Reverse CF WSS :8443", "[36]", "[37]", "ICMP + TLS", "6001,5050,6036", "CONNECTED", " > ", "[L] Logs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

@@ -104,7 +104,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.5.40")
+		fmt.Println("RevLink v4.5.42")
 	case "ssh32-target":
 		err = sshTarget32(os.Stdout)
 	case "ssh32":

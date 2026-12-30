@@ -19,7 +19,7 @@ var recordPool = sync.Pool{New: func() any { b := make([]byte, recordBytes); ret
 
 // Pack more busy TLS streams into the existing scratch budget.
 func borrowPayload() *[]byte {
-	return borrowSized(false, false)
+	return borrowSized(inFlight.Load() >= denseThreshold, false)
 }
 func borrowSized(compact, tlsRead bool) *[]byte {
 	limit := scratchLimit.Load()
@@ -83,14 +83,21 @@ func (s *scratch) adjustRead(n int, tlsRead bool) {
 		return
 	}
 	if len(*s.p) >= recordBytes {
-		if n <= 2048 {
+		if n < 2048 {
 			s.cold++
 		} else {
 			s.cold = 0
 		}
-		if s.cold >= 3 || (len(*s.p) > recordBytes && constrained.Load()) || (len(*s.p) > denseBytes && inFlight.Load() >= denseThreshold) {
+		if s.cold >= 12 || (s.cold >= 3 && (n < 1024 || constrained.Load())) {
 			s.put()
 			*s = acquireScratch()
+		} else if (len(*s.p) > recordBytes && constrained.Load()) || (len(*s.p) > denseBytes && inFlight.Load() >= denseThreshold) {
+			// Keep a busy stream at record size or above if budget permits.
+			s.put()
+			*s = scratch{p: borrowSized(true, tlsRead)}
+			if s.p == nil {
+				*s = acquireScratch()
+			}
 		}
 		return
 	}
@@ -98,16 +105,19 @@ func (s *scratch) adjustRead(n int, tlsRead bool) {
 		s.skip--
 		return
 	}
-	if n < 3072 {
+	if n < 2048 {
 		s.hot = 0
 		return
 	}
 	if n == 4096 {
-		s.hot = 2
+		s.hot = 4
 	} else {
 		s.hot++
+		if n >= 3072 {
+			s.hot++
+		}
 	}
-	if s.hot < 2 {
+	if s.hot < 4 {
 		return
 	}
 	s.hot = 0

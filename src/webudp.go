@@ -375,13 +375,35 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 	// headers until it sees a non-empty request body.
 	a, b := net.Pipe()
 	rpc := d.mode == "grpc" || d.mode == "cf-grpc"
+	var batch *edgeBatch
 	var dst io.Writer = wr
 	if rpc {
 		dst = rpcWriter{wr}
+		if d.mode == "cf-grpc" && !d.pairing {
+			batch = newEdgeBatch()
+			req.Body = batch
+			dst = rpcWriter{batch}
+		}
 	}
 	stop := context.AfterFunc(deadline, cancel)
-	cleanup := func() { cancel(); rd.Close(); wr.Close(); b.Close(); a.Close() }
-	go func() { err := webCopy(dst, b); wr.CloseWithError(err); time.AfterFunc(5*time.Second, cancel) }()
+	cleanup := func() {
+		if batch != nil {
+			batch.Close()
+		}
+		cancel()
+		rd.Close()
+		wr.Close()
+		b.Close()
+		a.Close()
+	}
+	go func() {
+		err := webCopy(dst, b)
+		if batch != nil {
+			batch.finish(err)
+		}
+		wr.CloseWithError(err)
+		time.AfterFunc(5*time.Second, cancel)
+	}()
 	var inner net.Conn
 	var handshakeFn func(context.Context) error
 	handshake := make(chan error, 1)
