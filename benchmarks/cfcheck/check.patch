@@ -1,0 +1,584 @@
+--- /dev/null
++++ b/quickcf.go
+@@ -0,0 +1,324 @@
++package main
++
++import (
++	"context"
++	"encoding/base64"
++	"fmt"
++	"io"
++	"log"
++	"net"
++	"net/http"
++	"os"
++	"os/signal"
++	"strconv"
++	"strings"
++	"sync"
++	"time"
++)
++
++func quickEntry() {
++	if len(os.Args) != 3 || !strings.Contains(os.Args[2], ".") || strings.ContainsAny(os.Args[2], " /:") || (os.Args[1] != "iran" && os.Args[1] != "kharej" && os.Args[1] != "direct" && os.Args[1] != "origin") {
++		fmt.Fprintln(os.Stderr, "Usage: cfcheck origin|direct|iran|kharej hostname")
++		os.Exit(2)
++	}
++	log.SetOutput(io.Discard)
++	if err := quickCF(os.Args[1]); err != nil {
++		fmt.Println(err)
++		os.Exit(1)
++	}
++	os.Exit(0)
++}
++func quickCF(role string) error {
++	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
++	defer stop()
++	ctx, cancel := context.WithTimeout(context.WithValue(ctx, trialKey{}, true), 10*time.Minute)
++	defer cancel()
++	if role == "kharej" {
++		return reverseBench(ctx, false)
++	}
++	if role == "direct" {
++		return reverseBench(ctx, true)
++	}
++	local := os.Args[2]
++	root, e := os.MkdirTemp("", "cfquick-")
++	if e != nil {
++		return e
++	}
++	defer os.RemoveAll(root)
++	if e = initKeys([]string{"--dir", root + "/keys"}); e != nil {
++		return e
++	}
++	pin, token := readText(root+"/keys/pin.txt"), readText(root+"/keys/token")
++	mask := 0
++	for i, port := range edgePorts {
++		ln, err := net.Listen("tcp4", fmt.Sprintf(":%d", port))
++		if err != nil {
++			fmt.Println("SKIP", port, err)
++			continue
++		}
++		defer ln.Close()
++		p := pair{IP: local, Pin: pin, Token: token, Base: port}
++		mux := http.NewServeMux()
++		var first *edgeHub
++		for _, mode := range []string{"cf-ws", "cf-grpc"} {
++			h := newHub(local)
++			h.control.port = port
++			h.control.Close()
++			l, err := p.runChosen(context.WithValue(ctx, cfKey{}, h), selection{Mode: mode, SNI: local, Edge: port}, root, "127.0.0.1")
++			if err != nil {
++				return err
++			}
++			defer l.close()
++			if mode == "cf-ws" {
++				first = h
++				mux.Handle("/link", h)
++			} else {
++				mux.Handle(rpcPath, h)
++			}
++		}
++		srv := &http.Server{Handler: mux, HTTP2: h2Settings(), TLSConfig: first.originTLS(), ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 30 * time.Second}
++		defer srv.Close()
++		go func() {
++			if err := srv.ServeTLS(edgeOnly{ln}, "", ""); err != nil && err != http.ErrServerClosed {
++				fmt.Println(port, err)
++			}
++		}()
++		mask |= 1 << i
++		fmt.Println("LISTEN", local, port)
++	}
++	if mask == 0 {
++		return fmt.Errorf("no free port")
++	}
++	if role == "origin" {
++		fmt.Printf("Copy to Iran (10 min)\nDE4-%d.%s.%s\n", mask, pin, token)
++		<-ctx.Done()
++		return nil
++	}
++	fmt.Printf("KEEP OPEN 10 min | copy this ONE line to Kharej\nIR3-%d.%s.%s\n", mask, pin, token)
++	var rows []string
++	for {
++		select {
++		case <-ctx.Done():
++			return nil
++		case s := <-reports:
++			rows = append(rows, s)
++			fmt.Println(s)
++		case <-finished:
++			fmt.Println("REVERSE   PORT    OK/32  RTT ms   DOWN Mbps   UP Mbps")
++			for _, s := range rows {
++				fmt.Println(s)
++			}
++			if len(rows) == 0 {
++				fmt.Println("No completed tests")
++			}
++			fmt.Println("Done. Ctrl+C to exit.")
++		}
++	}
++}
++
++var reports = make(chan string)
++var finished = make(chan bool)
++var lastGood int
++var incoming = make(chan net.Conn, 33)
++var busy = make(chan bool, 1)
++
++func iranTest(c net.Conn, m string) {
++	c.SetDeadline(time.Now().Add(45 * time.Second))
++	port := make([]byte, 2)
++	if _, e := io.ReadFull(c, port); e != nil {
++		return
++	}
++	p := int(port[0])*256 + int(port[1])
++	if p == 0 {
++		finished <- true
++		putByte(c, 1)
++		return
++	}
++	select {
++	case busy <- true:
++	default:
++		return
++	}
++	defer func() { <-busy }()
++	for len(incoming) > 0 {
++		(<-incoming).Close()
++	}
++	fmt.Println("Iran testing", m, p, "32 streams")
++	if putByte(c, 32) != nil {
++		return
++	}
++	until := time.After(7 * time.Second)
++	stop := make(chan bool)
++	go func() { <-until; close(stop) }()
++	r, e := parallelCapacity(sample{}, 72, func() (net.Conn, error) {
++		select {
++		case a := <-incoming:
++			return a, nil
++		case <-stop:
++			return nil, fmt.Errorf("stream setup timeout")
++		}
++	})
++	if e != nil {
++		reports <- fmt.Sprintf("%-8s %5d %5d/32 %8.1f %10.1f       FAIL %v", m, p, lastGood, r.RTT, r.Down, e)
++	} else {
++		reports <- fmt.Sprintf("%-8s %5d %5d/32 %8.1f %10.1f %10.1f", m, p, lastGood, r.RTT, r.Down, r.Up)
++	}
++	putByte(c, 1)
++}
++
++type heldConn struct {
++	net.Conn
++	closed chan struct{}
++}
++
++func (c *heldConn) Close() error {
++	select {
++	case <-c.closed:
++	default:
++		close(c.closed)
++	}
++	return c.Conn.Close()
++}
++func iranStream(c net.Conn) {
++	c.SetDeadline(time.Now().Add(26 * time.Second))
++	h := &heldConn{c, make(chan struct{})}
++	select {
++	case incoming <- h:
++	case <-time.After(time.Second):
++		return
++	}
++	select {
++	case <-h.closed:
++	case <-time.After(44 * time.Second):
++	}
++}
++func reverseBench(ctx context.Context, direct bool) error {
++	remote := os.Args[2]
++	prefix := "IR3-"
++	if direct {
++		prefix = "DE4-"
++	}
++	fmt.Print("Paste ", prefix, " code > ")
++	var line string
++	fmt.Scanln(&line)
++	f := strings.Split(strings.TrimPrefix(line, prefix), ".")
++	if !strings.HasPrefix(line, prefix) || len(f) != 3 {
++		return fmt.Errorf("wrong code for this mode")
++	}
++	bits, _ := strconv.Atoi(f[0])
++	key, e := base64.RawURLEncoding.DecodeString(f[2])
++	if bits < 1 || bits > 63 || e != nil || len(key) != 32 || len(f[1]) != 64 {
++		return fmt.Errorf("bad code")
++	}
++	var summary []string
++	var finish func()
++	for _, m := range []string{"cf-ws", "cf-grpc"} {
++		for i, p := range edgePorts {
++			if bits&(1<<i) == 0 {
++				continue
++			}
++			addr := fmt.Sprintf("%s:%d", remote, p)
++			fmt.Println("Connecting", m, addr)
++			d, e := newLinkDialer(ctx, m, addr, clientTLS(f[1], remote), key)
++			if e != nil {
++				fmt.Println(e)
++				continue
++			}
++			open := func(op byte) (net.Conn, error) {
++				dc, cancelDial := context.WithCancel(ctx)
++				timer := time.AfterFunc(6*time.Second, cancelDial)
++				c, e := dialSetup(dc, d, addr)
++				timer.Stop()
++				if e != nil {
++					cancelDial()
++				}
++				if e != nil {
++					return nil, e
++				}
++				c.SetDeadline(time.Now().Add(5 * time.Second))
++				if _, e = c.Write(append(append([]byte{}, linkProof(c, m, key)...), op)); e != nil {
++					c.Close()
++					return nil, e
++				}
++				return c, nil
++			}
++			if direct {
++				row := directRow(m, p, func() (net.Conn, error) { return open(86) })
++				fmt.Println(row)
++				summary = append(summary, row)
++				continue
++			}
++			c, e := open(84)
++			if e != nil {
++				fmt.Println(e)
++				continue
++			}
++			c.Write([]byte{byte(p >> 8), byte(p)})
++			v, e := readByte(c)
++			if e != nil || v != 32 {
++				fmt.Println("control failed", e)
++				c.Close()
++				continue
++			}
++			finish = func() {
++				a, e := open(84)
++				if e == nil {
++					defer a.Close()
++					a.Write([]byte{0, 0})
++					readByte(a)
++				}
++			}
++			var wg sync.WaitGroup
++			for n := 0; n < 32; n++ {
++				wg.Add(1)
++				go func() {
++					defer wg.Done()
++					a, e := open(85)
++					if e != nil {
++						return
++					}
++					defer a.Close()
++					serveSampleBody(a, m)
++				}()
++			}
++			c.SetDeadline(time.Now().Add(42 * time.Second))
++			_, e = readByte(c)
++			c.Close()
++			wg.Wait()
++			if e != nil {
++				fmt.Println(e)
++			}
++		}
++	}
++	if direct {
++		fmt.Println("DIRECT    PORT    OK/32  RTT ms   DOWN Mbps   UP Mbps")
++		for _, row := range summary {
++			fmt.Println(row)
++		}
++	}
++	if finish != nil {
++		finish()
++	}
++	return nil
++}
++
++func directRow(m string, p int, open func() (net.Conn, error)) string {
++	first, e := open()
++	if e != nil {
++		return fmt.Sprintf("%-8s %5d   0/32 FAIL %v", m, p, e)
++	}
++	once := make(chan net.Conn, 1)
++	once <- first
++	r, e := parallelCapacity(sample{}, 72, func() (net.Conn, error) {
++		select {
++		case c := <-once:
++			return c, nil
++		default:
++			return open()
++		}
++	})
++	if e != nil {
++		return fmt.Sprintf("%-8s %5d %5d/32 %8.1f %10.1f FAIL %v", m, p, lastGood, r.RTT, r.Down, e)
++	}
++	return fmt.Sprintf("%-8s %5d %5d/32 %8.1f %10.1f %10.1f", m, p, lastGood, r.RTT, r.Down, r.Up)
++}
+--- a/revlink-v42.go
++++ b/revlink-v42.go
+@@ -53,6 +53,7 @@
+ }
+ 
+ func main() {
++ quickEntry()
+ 	if interactiveCommand(os.Args) {
+ 		// Terminal output belongs to the UI. Services run in separate processes.
+ 		log.SetOutput(io.Discard)
+--- a/revlink-v42-direct.go
++++ b/revlink-v42-direct.go
+@@ -116,8 +116,14 @@
+ 			}
+ 
+ 			switch header[tokenLength] {
++			case 86:
++				serveSampleBody(c, *transport)
++				return
+ 			case 84:
+-				serveSample(c, *transport)
++				iranTest(c, *transport)
++				return
++			case 85:
++				iranStream(c)
+ 				return
+ 			case directWarm:
+ 				if putByte(c, warmReady) != nil {
+--- a/profile42.go
++++ b/profile42.go
+@@ -127,7 +127,7 @@
+ 		return 128
+ 	}
+ 	if ticks == 72 {
+-		return 512
++		return 16
+ 	}
+ 	if ticks == liteTick {
+ 		return 32
+@@ -200,7 +200,7 @@
+ 	serveSampleBody(c, m)
+ }
+ func serveSampleBody(c net.Conn, m string) {
+-	c.SetDeadline(time.Now().Add(22 * time.Second))
++	c.SetDeadline(time.Now().Add(45 * time.Second))
+ 	if putByte(c, 0) != nil {
+ 		return
+ 	}
+--- a/capacity.go
++++ b/capacity.go
+@@ -67,10 +67,23 @@
+ 			}
+ 		}
+ 	}()
++	var lost [32]bool
++	lastGood = 32
++	stage := "setup"
+ 	phase := func(fn func(int) error) error {
+ 		done := make(chan error, len(cs))
+ 		for i := range cs {
+-			go func() { done <- fn(i) }()
++			go func() {
++				if lost[i] {
++					done <- nil
++					return
++				}
++				e := fn(i)
++				if e != nil {
++					lost[i] = true
++				}
++				done <- e
++			}()
+ 		}
+ 		var first error
+ 		bad := 0
+@@ -83,7 +96,11 @@
+ 			}
+ 		}
+ 		if bad > 0 {
+-			return fmt.Errorf("%d/32 streams failed: %w", bad, first)
++			lastGood -= bad
++			fmt.Printf("%s: %d failed, %d remaining: %v\n", stage, bad, lastGood, first)
++			if lastGood == 0 {
++				return fmt.Errorf("%s: %w", stage, first)
++			}
+ 		}
+ 		return nil
+ 	}
+@@ -93,6 +110,7 @@
+ 			return e
+ 		}
+ 		cs[i].Conn = c
++		c.SetDeadline(time.Now().Add(4 * time.Second))
+ 		rows[i], e = exchange(c, r, 0)
+ 		return e
+ 	})
+@@ -100,42 +118,39 @@
+ 		return r, err
+ 	}
+ 	var a []float64
+-	for _, v := range rows {
++	for i, v := range rows {
++		if lost[i] {
++			continue
++		}
+ 		a = append(a, v.RTT)
+ 		r.Jitter += v.Jitter / 32
+ 	}
+ 	sort.Float64s(a)
+-	r.RTT = (a[15] + a[16]) / 2
++	r.RTT = a[len(a)/2]
+ 	info := &capacityReport{loaded: -1}
+-	probe := make(chan float64, 1)
+-	go func(r sample) {
+-		time.Sleep(5 * time.Millisecond)
+-		c, e := open()
+-		if e != nil {
+-			probe <- -1
+-			return
+-		}
+-		defer c.Close()
+-		v, e := exchange(c, r, 0)
+-		if e != nil {
+-			probe <- -1
+-			return
+-		}
+-		probe <- v.RTT
+-	}(r)
++	stage = "download"
+ 	start := time.Now()
+ 	err = phase(func(i int) error {
+ 		c := cs[i].Conn
++		c.SetDeadline(time.Now().Add(10 * time.Second))
+ 		if e := putByte(c, ticks); e != nil {
+ 			return e
+ 		}
+ 		_, e := receiveBatch(c, ticks, &traces[i])
+ 		return e
+ 	})
+-	info.down = time.Since(start)
++	info.down = max(time.Since(start), time.Microsecond)
++	for i := range cs {
++		if !lost[i] {
++			r.Down += float64(traces[i].total) * 8e-6 / info.down.Seconds()
++		}
++	}
++	fmt.Printf("DOWN %d/32 %.2f Mbps in %.2fs\n", lastGood, r.Down, info.down.Seconds())
+ 	if err == nil {
++		stage = "sync"
+ 		err = phase(func(i int) error {
+ 			c := cs[i].Conn
++			c.SetDeadline(time.Now().Add(4 * time.Second))
+ 			if e := putByte(c, 9); e != nil {
+ 				return e
+ 			}
+@@ -147,23 +162,28 @@
+ 		})
+ 	}
+ 	if err == nil {
++		stage = "upload"
+ 		start = time.Now()
+ 		err = phase(func(i int) error {
+ 			c := &cs[i]
++			c.SetDeadline(time.Now().Add(10 * time.Second))
+ 			if e := sendBatch(c, ticks); e != nil {
+ 				return e
+ 			}
+ 			var ack float64
+ 			return binary.Read(c, binary.BigEndian, &ack)
+ 		})
+-		info.up = time.Since(start)
++		info.up = max(time.Since(start), time.Microsecond)
+ 	}
+-	info.loaded = <-probe
++
+ 	if err != nil {
+ 		return r, err
+ 	}
+ 	for i := range cs {
+-		r.Down += float64(traces[i].total) * 8e-6 / info.down.Seconds()
++		if lost[i] {
++			continue
++		}
++
+ 		r.Up += float64(cs[i].payload) * 8e-6 / info.up.Seconds()
+ 	}
+ 	info.dl = r.Down
+--- a/auto_origin_test.go
++++ b/auto_origin_test.go
+@@ -8,6 +8,7 @@
+ 	"net"
+ 	"path/filepath"
+ 	"strconv"
++	"strings"
+ 	"testing"
+ 	"time"
+ )
+@@ -25,7 +26,7 @@
+ 			if mode == "cf-grpc" {
+ 				s.Edge = 443
+ 			}
+-			ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
++			ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+ 			defer cancel()
+ 			ln, e := net.Listen("tcp4", "127.0.0.1:0")
+ 			if e != nil {
+@@ -59,15 +60,44 @@
+ 				t.Fatal(e)
+ 			}
+ 			defer raw.Close()
+-			raw.SetDeadline(time.Now().Add(6 * time.Second))
++			raw.SetDeadline(time.Now().Add(40 * time.Second))
+ 			token, _ := base64.RawURLEncoding.DecodeString(p.Token)
+-			if _, e = raw.Write(append(token, 84)); e != nil {
+-				t.Fatal(e)
++			row := directRow(mode, s.Edge, func() (net.Conn, error) {
++				a, e := dial.DialContext(ctx, "tcp", peer)
++				if e == nil {
++					_, e = a.Write(append(token, 86))
++				}
++				return a, e
++			})
++			t.Log(row)
++			if !strings.Contains(row, "32/32") {
++				t.Fatal(row)
+ 			}
+-			result, e := exchange(raw, sample{Mode: mode}, 1)
+-			if e != nil || result.score() <= 0 {
+-				t.Fatal(result, e)
++			raw.Write(append(token, 84, 8, 5))
++			if b, e := readByte(raw); b != 32 || e != nil {
++				t.Fatal(b, e)
+ 			}
++			for range 32 {
++				go func() {
++					a, e := dial.DialContext(ctx, "tcp", peer)
++					if e != nil {
++						return
++					}
++					defer a.Close()
++					a.Write(append(token, 85))
++					serveSampleBody(a, mode)
++				}()
++			}
++			select {
++			case row := <-reports:
++				t.Log(row)
++				if lastGood != 32 {
++					t.Fatal(lastGood)
++				}
++			case <-time.After(35 * time.Second):
++				t.Fatal("timeout")
++			}
++			readByte(raw)
+ 		})
+ 	}
+ }
