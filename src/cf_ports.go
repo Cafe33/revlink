@@ -29,7 +29,7 @@ func cfPorts(ctx context.Context, args []string) error {
 	}
 	var ips []string
 	for _, a := range list {
-		if edgeAddr(net.JoinHostPort(a.String(), "443")) {
+		if cdnAddr(net.JoinHostPort(a.String(), "443")) {
 			ips = append(ips, a.String())
 		}
 	}

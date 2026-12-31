@@ -10,7 +10,7 @@ func TestLiveTable(t *testing.T) {
 	list := []probe{a, b, c, d}
 	got := map[probe]sample{a: {Mode: "tcp", RTT: 40, Down: 123.4, Up: 321.5}, b: {}}
 	s := liveTable(list, got, c, 3, 7, "Reverse / udp")
-	for _, text := range []string{"DIRECT", "REVERSE", "123.4", "321.5", "40.0", "unavailable", "testing ...", "CF WSS", "n/a", "1 passed", "1 failed"} {
+	for _, text := range []string{"DIRECT", "REVERSE", "123.4", "321.5", "40.0", "unavailable", "testing ...", "CDN WSS", "n/a", "1 passed", "1 failed"} {
 		if !strings.Contains(s, text) {
 			t.Fatal(s)
 		}

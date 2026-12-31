@@ -59,6 +59,7 @@ func clientTLS(pin, name string) tls.Dialer {
 }
 
 type sample struct {
+	cdn2          bool
 	Reverse       bool
 	Mode, Path    string
 	RTT, Down, Up float64
@@ -77,6 +78,12 @@ func (s sample) score() float64 {
 	return 2 / (1/s.Down + 1/s.Up) / (1 + (s.RTT+2*s.Jitter)/150)
 }
 func label(m string) string {
+	if m == "cdn2-ws" {
+		return "CDN2 WSS"
+	}
+	if m == "cdn2-grpc" {
+		return "CDN2 gRPC"
+	}
 	if m == "ssh22" {
 		return "SSH :22"
 	}
@@ -87,9 +94,9 @@ func label(m string) string {
 	case "game":
 		return "Game KCP"
 	case "cf-ws":
-		return "CF WSS"
+		return "CDN WSS"
 	case "cf-grpc":
-		return "CF gRPC"
+		return "CDN gRPC"
 	case "balance":
 		return "Balancer"
 	case "tcp":
@@ -152,43 +159,49 @@ func sendBatch(c net.Conn, ticks byte) error {
 		if ticks == liteTick {
 			time.Sleep(16 * time.Millisecond)
 		}
-		if _, e := c.Write(block); e != nil {
+		if k, e := c.Write(block); e != nil {
 			return e
+		} else if k != len(block) {
+			return io.ErrShortWrite
 		}
 	}
 	return putByte(c, 0)
 }
 func receiveBatch(c net.Conn, ticks byte, tr *rateTrace) (float64, error) {
-	slab := probePool.Get().(*[65536]byte)
+	slab := probePool.Get().(*[65537]byte)
 	defer probePool.Put(slab)
-	buf := slab[:batchBytes(ticks)]
-	var header [1]byte
+	size := batchBytes(ticks)
 	t := time.Now()
-	for n := 0; n <= batchLimit(ticks); n++ {
-		_, e := io.ReadFull(c, header[:])
-		b := header[0]
-		if e != nil {
-			return 0, e
+	if _, err := io.ReadFull(c, slab[:1]); err != nil {
+		return 0, err
+	}
+	marker := slab[0]
+	n := 0
+	// Consume the next marker with the current payload. Never read beyond
+	// the terminal marker into the upload handshake.
+	for marker == 1 {
+		if n == batchLimit(ticks) {
+			return 0, errors.New("probe limit")
 		}
-		if b == 0 && n > 0 {
-			elapsed := time.Since(t)
-			if tr != nil {
-				tr.elapsed = elapsed
-				tr.total = int64(n) * int64(len(buf))
-			}
-			return float64(n) * float64(len(buf)) * 8 / 1e6 / elapsed.Seconds(), nil
+		if _, err := io.ReadFull(c, slab[:size+1]); err != nil {
+			return 0, err
 		}
-		if b != 1 {
-			return 0, errors.New("bad probe frame")
-		}
-		if _, e = io.ReadFull(c, buf); e != nil {
-			return 0, e
-		}
+		marker = slab[size]
+		n++
 		if tr != nil {
-			tr.observe(time.Since(t), len(buf))
+			tr.observe(time.Since(t), size)
 		}
 	}
-	return 0, errors.New("probe limit")
+	if n == 0 || marker != 0 {
+		return 0, errors.New("bad probe frame")
+	}
+	elapsed := time.Since(t)
+	total := int64(n) * int64(size)
+	if tr != nil {
+		tr.elapsed = elapsed
+		tr.total = total
+	}
+	return float64(total) * 8e-6 / elapsed.Seconds(), nil
 }
 func serveSample(c net.Conn, m string) {
 	select {
@@ -233,7 +246,7 @@ func measure(ctx context.Context, m, addr, name, pin string, key []byte, ticks b
 	if e != nil {
 		return r, e
 	}
-	if ticks == 71 || ticks == 72 {
+	if ticks == 71 || ticks == 72 || ticks == screenTick {
 		return parallelCapacity(r, ticks, func() (net.Conn, error) {
 			c, e := dialSetup(ctx, d, addr)
 			if e != nil {

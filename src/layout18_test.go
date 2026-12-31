@@ -65,7 +65,7 @@ func TestLayout18(t *testing.T) {
 			t.Errorf("%d: %s", utf8.RuneCountInString(line), line)
 		}
 	}
-	for _, want := range []string{"\n" + p.encode() + "\n", "TOP 3", "BEST", "Reverse CF WSS :8443", "[36]", "[37]", "ICMP + TLS", "6001,5050,6036", "CONNECTED", " > ", "[L] Logs"} {
+	for _, want := range []string{"\n" + p.encode() + "\n", "TOP 3", "BEST", "Reverse CDN WSS :8443", "[36]", "[37]", "ICMP + TLS", "6001,5050,6036", "CONNECTED", " > ", "[L] Logs"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q", want)
 		}

@@ -428,7 +428,7 @@ func (d *linkDialer) h2Conn(ctx, deadline context.Context, addr string) (net.Con
 		}
 		return nil, fmt.Errorf("%s response headers: %w", d.mode, e)
 	}
-	if resp.StatusCode != 200 || rpc && resp.Header.Get("Content-Type") != "application/grpc+proto" {
+	if resp.StatusCode != 200 || rpc && invalidProtoResponse(resp.Header) {
 		cleanup()
 		resp.Body.Close()
 		if cloudMode(d.mode) {

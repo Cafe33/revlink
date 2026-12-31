@@ -41,7 +41,7 @@ func tlsRank(ctx context.Context, ips []string, cfg *tls.Config, probe func(cont
 			for j := k; j < len(ips) && ctx.Err() == nil; j += 4 {
 				ip := ips[j]
 				addr := net.JoinHostPort(ip, port)
-				if !edgeAddr(addr) {
+				if !cdnAddr(addr) {
 					continue
 				}
 				var times []float64

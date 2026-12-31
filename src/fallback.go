@@ -23,7 +23,7 @@ type edgeClient struct {
 func (c edgeClient) RemoteAddr() net.Addr { return &net.TCPAddr{IP: c.ip} }
 func (p pair) validFallback() bool {
 	n, e := domain(p.FallbackHost)
-	return e == nil && n == p.FallbackHost && p.Split && p.Iran != "" && !p.cloud() && n != p.IranCF && allowedEdge("cf-ws", strconv.Itoa(p.FallbackPort))
+	return e == nil && n == p.FallbackHost && p.Split && p.Iran != "" && !p.cloud() && !p.hasIranCDN(n) && allowedEdge("cf-ws", strconv.Itoa(p.FallbackPort))
 }
 func (p pair) openFallback(ctx context.Context) (context.Context, func(), error) {
 	ln, e := net.Listen("tcp4", ":"+strconv.Itoa(p.FallbackPort))

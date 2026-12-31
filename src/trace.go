@@ -26,7 +26,7 @@ func (r *rateTrace) observe(t time.Duration, n int) {
 }
 func (s sample) detail(phase string) string {
 	if s.parallel != nil {
-		return fmt.Sprintf("%s %s 32 streams DL %.1f UL %.1f Mbps | %s | %.2fs/%.2fs", phase, pretty(s), s.Down, s.Up, s.parallel.loadText(), s.parallel.down.Seconds(), s.parallel.up.Seconds())
+		return fmt.Sprintf("%s %s %d streams DL %.1f UL %.1f Mbps | %s | %.2fs/%.2fs | %.1f/%.1f MB", phase, pretty(s), s.parallel.streams, s.Down, s.Up, s.parallel.loadText(), s.parallel.down.Seconds(), s.parallel.up.Seconds(), s.Down*s.parallel.down.Seconds()/8, s.Up*s.parallel.up.Seconds()/8)
 	}
 	tr := s.trace
 	summary := fmt.Sprintf("%s %s  DOWN %.1f UP %.1f Mbps  DL %.2fs", phase, pretty(s), s.Down, s.Up, tr.elapsed.Seconds())

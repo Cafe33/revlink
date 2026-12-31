@@ -123,8 +123,19 @@ func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample
 	return p.candidateCtx(context.Background(), v, domainName, root, prior)
 }
 func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string, prior *sample) (sample, error) {
+	iranHost := p.IranCF
+	second := v.m != v.transport()
+	if second {
+		if !v.rev || p.IranCDN2 == "" || p.cloud() {
+			return sample{}, errors.New("missing Iran CDN 2")
+		}
+		iranHost = p.IranCDN2
+		v.m = v.transport()
+	}
 	if !p.light && p.profile != "Guard" {
-		if p.profile == "Quick" {
+		if p.profile == "Auto" && prior == nil {
+			p.profile = "screen"
+		} else if p.profile == "Quick" {
 			p.profile = "16quick"
 		} else {
 			p.profile = "16full"
@@ -146,8 +157,9 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 			if ctx.Err() != nil {
 				return sample{}, ctx.Err()
 			}
-			r, e := p.reverseTest(ctx, v.m, p.IranCF, root, ticks, port)
-			r.Name = p.IranCF
+			r, e := p.reverseTest(ctx, v.m, iranHost, root, ticks, port)
+			r.Name = iranHost
+			r.cdn2 = second
 			return r, e
 		})
 	}
@@ -252,7 +264,7 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 	final := append([]sample{}, rows[k:]...)
 	for i, x := range rows[:k] {
 		progress(len(todo)+i, len(todo)+k, "Retest / "+pretty(x))
-		y, e := test(probe{x.Mode, x.Reverse}, &x)
+		y, e := test(x.asProbe(), &x)
 		if e == errFinish {
 			final = append(final, rows[i:k]...)
 			break
@@ -266,6 +278,7 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 		notes = append(notes, fmt.Sprintf("%s  score %.1f -> %.1f", pretty(x), x.score(), y.score()))
 		if y.parallel != nil {
 			x.parallel = y.parallel
+			x.Down, x.Up = y.Down, y.Up
 			x.RTT = y.RTT
 			x.Jitter = y.Jitter
 			final = append(final, x)
@@ -383,7 +396,7 @@ func cloudLabel(s sample) string {
 		if s.Reverse {
 			prefix = "R"
 		}
-		return fmt.Sprintf("%s %s:%d", prefix, label(s.Mode), s.Edge)
+		return fmt.Sprintf("%s %s:%d", prefix, label(s.asProbe().m), s.Edge)
 	}
 	return label(s.Mode)
 }
@@ -403,7 +416,7 @@ func grouped45(rows []sample) []sample {
 }
 func id45(rows []sample, s sample) int {
 	for i, x := range rows {
-		if x.Mode == s.Mode && x.Reverse == s.Reverse && x.Edge == s.Edge {
+		if x.Mode == s.Mode && x.Reverse == s.Reverse && x.Edge == s.Edge && (!cloudMode(x.Mode) || x.Name == s.Name) {
 			return i + 1
 		}
 	}
@@ -427,7 +440,7 @@ func draw45(rows, rank, group []sample, light bool) {
 		fmt.Println(gold("  LIGHT / ~2 Mbps cap"))
 	}
 	colors := []string{"1;96", "1;95", "1;93"}
-	titles := []string{"DIRECT", "REVERSE", "CLOUDFLARE"}
+	titles := []string{"DIRECT", "REVERSE", "CDN"}
 	top := map[int]int{}
 
 	for j, x := range rank[:min(3, len(rank))] {
@@ -452,6 +465,9 @@ func draw45(rows, rank, group []sample, light bool) {
 			v = paint(colors[k], v[:2]) + v[2:]
 		}
 		fmt.Println("  " + v + flag)
+		if cloudMode(r.Mode) && r.Name != "" {
+			fmt.Println(muted("      " + r.Name))
+		}
 	}
 	routeFooter(rows, rank, group)
 }
@@ -495,6 +511,8 @@ func (orig *pair) ranking(m *menuReader, domainName string) (sample, bool, error
 	}
 	if p.profile == "Full" && !p.light {
 		fmt.Println("  32 streams per protocol / top 3 measured again")
+	} else if p.profile == "Auto" {
+		fmt.Println("  16 streams per protocol / top 3 verified with 32")
 	} else if !p.light && p.profile != "Guard" {
 		fmt.Println("  32 streams per protocol. D shows capacity.")
 	}
@@ -574,7 +592,7 @@ func (p pair) probes(domainName string) []probe {
 	if p.viaCF {
 		todo := []probe{{"cf-ws", false}, {"cf-grpc", false}}
 		if p.IranCF != "" {
-			todo = append(todo, probe{"cf-ws", true}, probe{"cf-grpc", true})
+			todo = p.appendIranCDNs(todo)
 		}
 		return todo
 	}
@@ -591,7 +609,7 @@ func (p pair) probes(domainName string) []probe {
 		todo = append(todo[:i:i], append([]probe{{"cf-ws", false}, {"cf-grpc", false}}, todo[i:]...)...)
 	}
 	if p.Split && p.IranCF != "" {
-		todo = append(todo, probe{"cf-ws", true}, probe{"cf-grpc", true})
+		todo = p.appendIranCDNs(todo)
 	}
 	if !p.viaCF && p.Compact && p.IP != "" && !p.cloud() {
 		i := 0

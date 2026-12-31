@@ -154,7 +154,7 @@ func servePrepared(ctx context.Context, args []string, ready chan<- struct{}) er
 				return
 			}
 			_ = c.SetDeadline(time.Time{})
-			relay(ctx, c, dest, 2*time.Minute, nil, nil)
+			relayMode(ctx, *transport == "tcp", c, dest, 2*time.Minute, nil, nil)
 		}()
 	}
 }
@@ -425,7 +425,7 @@ func dialDirect(ctx context.Context, args []string) error {
 						return
 					}
 					served.Add(1)
-					relay(ctx, customer, remote, 2*time.Minute, &toCustomer, &toRemote)
+					relayMode(ctx, *transport == "tcp", customer, remote, 2*time.Minute, &toCustomer, &toRemote)
 				}()
 			}
 		}()

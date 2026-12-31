@@ -2,7 +2,13 @@ package main
 
 import "os"
 
+// screenTick is a local selector only. parallelCapacity sends legacy tick 71.
+const screenTick byte = 73
+
 func (p pair) ticks(t byte) byte {
+	if p.profile == "screen" {
+		return screenTick
+	}
 	if p.profile == "Guard" {
 		return 2
 	}
@@ -37,12 +43,15 @@ func (m *menuReader) testProfile() string {
 	case "sustain":
 		return "Sustained"
 	}
-	return "Full"
+	return "Auto"
 }
 func (m *menuReader) toggleProfile() {
-	if m.testProfile() == "Quick" {
+	switch m.testProfile() {
+	case "Quick":
 		m.profile = "Full"
-	} else {
+	case "Full":
+		m.profile = "Auto"
+	default:
 		m.profile = "Quick"
 	}
 }

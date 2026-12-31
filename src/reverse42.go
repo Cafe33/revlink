@@ -95,7 +95,7 @@ func (p pair) runReverse(ctx context.Context, s selection, root, host string) (*
 		if err := p.checkReverseEdge(s); err != nil {
 			return nil, err
 		}
-		addr = net.JoinHostPort(p.IranCF, strconv.Itoa(s.Edge))
+		addr = net.JoinHostPort(s.SNI, strconv.Itoa(s.Edge))
 	}
 	ctx, stop := context.WithCancel(context.WithValue(ctx, bridgeContextKey{}, bridgeConfig{key, s.Pin, host, probe}))
 	var ready chan error
@@ -140,7 +140,7 @@ func socketMeasure(path, mode string, ticks byte) (sample, error) {
 }
 func socketMeasureCtx(ctx context.Context, path, mode string, ticks byte) (sample, error) {
 	r := sample{Mode: mode, Path: label(mode), Reverse: true}
-	if ticks == 71 || ticks == 72 {
+	if ticks == 71 || ticks == 72 || ticks == screenTick {
 		return parallelCapacity(r, ticks, func() (net.Conn, error) {
 			c, e := net.DialTimeout("unix", path, time.Second)
 			if e != nil {
@@ -216,7 +216,7 @@ func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks by
 		time.Sleep(25 * time.Millisecond)
 	}
 	s := selection{
-		Capacity:   ticks == 71 || ticks == 72,
+		Capacity:   ticks == 71 || ticks == 72 || ticks == screenTick,
 		CloudScout: edge > 0 && (ticks == cloudScoutTicks || ticks == liteTick),
 		Mode:       mode, Edge: edge, Reverse: true, SNI: name,
 		Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token")),

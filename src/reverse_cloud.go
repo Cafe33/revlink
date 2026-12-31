@@ -18,8 +18,8 @@ func reverseEndpoint(p pair, mode string, edge int) string {
 }
 func (p pair) checkReverseEdge(s selection) error {
 	n, e := domain(s.SNI)
-	if e != nil || n != s.SNI || n != p.IranCF || !p.Split || p.cloud() || !s.Reverse || !allowedEdge(s.Mode, strconv.Itoa(s.Edge)) {
-		return errors.New("reverse Cloudflare route does not match Kharej pairing")
+	if e != nil || n != s.SNI || !p.hasIranCDN(n) || !p.Split || p.cloud() || !s.Reverse || !allowedEdge(s.Mode, strconv.Itoa(s.Edge)) {
+		return errors.New("reverse CDN route does not match Kharej pairing")
 	}
 	for _, port := range s.Ports {
 		if port == s.Edge {

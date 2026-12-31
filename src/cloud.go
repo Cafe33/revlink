@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"github.com/gorilla/websocket"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -41,6 +42,19 @@ func (p pair) reserved(port int) bool {
 	}
 	return port >= p.Base && port <= p.Base+3
 }
+func protoGRPC(content string) bool {
+	if content == "application/grpc+proto" || content == "application/grpc" {
+		return true
+	}
+	t, _, err := mime.ParseMediaType(content)
+	return err == nil && (t == "application/grpc" || t == "application/grpc+proto")
+}
+
+func invalidProtoResponse(h http.Header) bool {
+	status := h.Get("Grpc-Status")
+	return (status != "" && status != "0") || !protoGRPC(h.Get("Content-Type"))
+}
+
 func domain(s string) (string, error) {
 	n, e := normalizeSNI(s)
 	if e != nil || n == "" {
@@ -182,8 +196,13 @@ func (h *edgeHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if r.ProtoMajor != 2 || r.Method != "POST" || !strings.HasPrefix(r.Header.Get("Content-Type"), "application/grpc") {
-		http.Error(w, "gRPC requires HTTP/2", 400)
+	if r.ProtoMajor != 2 {
+		w.Header().Set("X-Revlink-Error", "origin-http2-required")
+		http.Error(w, "gRPC requires HTTP/2 to origin", 400)
+		return
+	}
+	if r.Method != "POST" || !protoGRPC(r.Header.Get("Content-Type")) {
+		http.Error(w, "gRPC requires a protobuf POST", 400)
 		return
 	}
 	w.Header().Set("Content-Type", "application/grpc+proto")

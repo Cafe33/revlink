@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/binary"
 	"fmt"
+	"math"
 	"net"
 	"sort"
 	"sync"
@@ -11,9 +12,10 @@ import (
 )
 
 var probeBlock = [65537]byte{1}
-var probePool = sync.Pool{New: func() any { return new([65536]byte) }}
+var probePool = sync.Pool{New: func() any { return new([65537]byte) }}
 
 type capacityReport struct {
+	streams        int
 	loaded, dl, ul float64
 	down, up       time.Duration
 }
@@ -54,12 +56,20 @@ func loadedSamples(ctx context.Context, sock string) {
 	}
 }
 
+func streamPlan(ticks byte) (int, byte) {
+	if ticks == screenTick {
+		return 16, 71
+	}
+	return 32, ticks
+}
+
 // All streams enter each phase together. Include the receiver acknowledgement
-// in upload time. A partial batch is never extrapolated to 32 streams.
+// in upload time. A partial batch is never extrapolated to the requested stream count.
 func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (sample, error) {
-	var cs [32]countConn
-	var rows [32]sample
-	var traces [32]rateTrace
+	n, ticks := streamPlan(ticks)
+	cs := make([]countConn, n)
+	rows := make([]sample, n)
+	traces := make([]rateTrace, n)
 	defer func() {
 		for i := range cs {
 			if cs[i].Conn != nil {
@@ -83,7 +93,7 @@ func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (samp
 			}
 		}
 		if bad > 0 {
-			return fmt.Errorf("%d/32 streams failed: %w", bad, first)
+			return fmt.Errorf("%d/%d streams failed: %w", bad, n, first)
 		}
 		return nil
 	}
@@ -102,11 +112,11 @@ func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (samp
 	var a []float64
 	for _, v := range rows {
 		a = append(a, v.RTT)
-		r.Jitter += v.Jitter / 32
+		r.Jitter += v.Jitter / float64(n)
 	}
 	sort.Float64s(a)
-	r.RTT = (a[15] + a[16]) / 2
-	info := &capacityReport{loaded: -1}
+	r.RTT = (a[n/2-1] + a[n/2]) / 2
+	info := &capacityReport{loaded: -1, streams: n}
 	probe := make(chan float64, 1)
 	go func(r sample) {
 		time.Sleep(5 * time.Millisecond)
@@ -154,7 +164,13 @@ func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (samp
 				return e
 			}
 			var ack float64
-			return binary.Read(c, binary.BigEndian, &ack)
+			if err := binary.Read(c, binary.BigEndian, &ack); err != nil {
+				return err
+			}
+			if ack <= 0 || math.IsNaN(ack) || math.IsInf(ack, 0) {
+				return fmt.Errorf("invalid upload receipt")
+			}
+			return nil
 		})
 		info.up = time.Since(start)
 	}
@@ -162,10 +178,13 @@ func parallelCapacity(r sample, ticks byte, open func() (net.Conn, error)) (samp
 	if err != nil {
 		return r, err
 	}
+	var down, up int64
 	for i := range cs {
-		r.Down += float64(traces[i].total) * 8e-6 / info.down.Seconds()
-		r.Up += float64(cs[i].payload) * 8e-6 / info.up.Seconds()
+		down += traces[i].total
+		up += cs[i].payload
 	}
+	r.Down = float64(down) * 8e-6 / info.down.Seconds()
+	r.Up = float64(up) * 8e-6 / info.up.Seconds()
 	info.dl = r.Down
 	info.ul = r.Up
 	r.parallel = info

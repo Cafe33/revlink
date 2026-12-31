@@ -60,7 +60,7 @@ func (f firewall) apply(r rule, add bool) (bool, error) {
 	source := ip.String() + "/32"
 	cloud := false
 	if r.Port == r.End && r.Proto == "tcp" && allowedEdge("cf-ws", strconv.Itoa(r.Port)) {
-		for _, prefix := range edgeNets {
+		for _, prefix := range reverseNets {
 			if prefix.Addr().Is4() && prefix.String() == r.Source {
 				cloud = true
 				source = r.Source
@@ -194,12 +194,15 @@ func cleanRules(root string) error {
 
 // Own only exact provider CIDRs on the temporary or selected HTTPS listener.
 func permitCloud(ctx context.Context, port int) func() {
+	return permitNetworks(ctx, port, edgeNets)
+}
+func permitNetworks(ctx context.Context, port int, nets []netip.Prefix) func() {
 	f, ok := ctx.Value(fwKey{}).(firewall)
 	if !ok || f.backend == "" || !allowedEdge("cf-ws", strconv.Itoa(port)) {
 		return func() {}
 	}
 	var undo []func()
-	for i, prefix := range edgeNets {
+	for i, prefix := range nets {
 		if ctx.Err() != nil {
 			break
 		}

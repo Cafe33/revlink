@@ -22,13 +22,13 @@ if [[ -x "$target" && "${1-}" != --update ]] && (( ! legacy_menu_update )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v460-linux-amd64'; sha256='940424b0122d184b309bfd82778af6ad323c8fe92ec4a8c0adef898033db456f' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v460-linux-arm64'; sha256='9ef2870aaa15a95c82fbaedc4c9d9e136c5816d8004848677351c3a68687ec9e' ;;
-  Linux/armv7l) binary='revlink-v460-linux-armv7'; sha256='050c2035a36e200ef287c5a59fe5d58372b8b95cf9b1dc93a4e1d33a43191c8f' ;;
+  Linux/x86_64) binary='revlink-v461-linux-amd64'; sha256='f1a364bd5c955e7678f3bde031b4c166320203ec7cc0996b01987df9c8103346' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v461-linux-arm64'; sha256='853e44bd86c45c3dabbdac35ea0507437daad1e11d810626a0398af88150bae2' ;;
+  Linux/armv7l) binary='revlink-v461-linux-armv7'; sha256='c6b0ff6c28ac5fbca5c3f13eb994bee212e5259c85c5892882e9c26cc885718d' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
-url="https://raw.githubusercontent.com/Cafe33/revlink/main/$binary"
+url="https://raw.githubusercontent.com/Cafe33/revlink/main/bin/$binary"
 install -d -m 755 "$directory"
 staged=$(mktemp "$directory/revlink.new.XXXXXXXX")
 trap 'rm -f -- "$staged"' EXIT
@@ -44,7 +44,7 @@ command -v ip >/dev/null || echo 'GRE needs iproute2.'
 command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 actual=$("$staged" version)
-[[ "$actual" == 'RevLink v4.6.0' ]] || { echo "Version mismatch" >&2; exit 1; }
+[[ "$actual" == 'RevLink v4.6.1' ]] || { echo "Version mismatch" >&2; exit 1; }
 command -v flock >/dev/null || { echo 'Install util-linux for flock' >&2; exit 1; }
 exec 9>"$directory/.upgrade.lock"
 flock -n 9 || { echo 'Another upgrade is running' >&2; exit 1; }
@@ -148,7 +148,7 @@ exec 9>&-
 echo "Managed services refreshed: ${#touched[@]}"
 
 
-printf '\nInstalled RevLink v4.6.0 for %s.\n' "$(uname -m)"
+printf '\nInstalled RevLink v4.6.1 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi

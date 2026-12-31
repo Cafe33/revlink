@@ -108,7 +108,7 @@ func runMenu() error {
 }
 func classicMenu(m *menuReader) error {
 	for {
-		action, err := m.choice("RevLink v4.6.0 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
+		action, err := m.choice("RevLink v4.6.1 | Tunnel Manager", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all managed tunnels", "Exit", "ICMP diagnostics (IPv4)", "Toggle local ping ["+pingStatus(pingFile)+"]", "Live health")
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
@@ -228,7 +228,7 @@ func installUnit(item record, args []string) error {
 	if err != nil {
 		return err
 	}
-	body := "[Unit]\nDescription=RevLink v4.6.0 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
+	body := "[Unit]\nDescription=RevLink v4.6.1 tunnel\nAfter=network-online.target\nWants=network-online.target\n" +
 		"[Service]\nType=exec\nNoNewPrivileges=true\nRestart=on-failure\nRestartSec=2\nRestartPreventExitStatus=98\n" +
 		"ExecStart=" + exe + " " + strings.Join(args, " ") + "\n[Install]\nWantedBy=multi-user.target\n"
 	if len(args) > 0 && (item.Role == "portal" && args[0] == "agent" || item.Role == "bridge" && item.Entry) {
@@ -251,9 +251,8 @@ func installUnit(item record, args []string) error {
 		removeCreatedFiles(item.Name)
 		return err
 	}
-	if err = system("daemon-reload"); err == nil {
-		err = system("--quiet", "enable", "--now", name)
-	}
+	// systemctl enable reloads the unit files before --now starts the service.
+	err = system("--quiet", "enable", "--now", name)
 	if err == nil {
 		time.Sleep(650 * time.Millisecond)
 		if serviceStatus(name) != "active" {

@@ -122,7 +122,7 @@ func panelStart() {
 	}
 	fmt.Println()
 	for i, s := range []string{"█▀█ █▀▀ █ █ █   █ █▄ █ █▄▀", "█▀▄ █▀  ▀▄▀ █   █ █ ▀█ █▀▄", "▀ ▀ ▀▀▀  ▀  ▀▀▀ ▀ ▀  ▀ ▀ ▀"} {
-		tag := []string{paint("1;97", "RevLink   /   4.6.0"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
+		tag := []string{paint("1;97", "RevLink   /   4.6.1"), muted("github.com/Cafe33/revlink"), aqua("TUNNEL MANAGER")}[i]
 		if demo && i == 2 {
 			tag = gold("DEMO   /   SAMPLE DATA")
 		}
@@ -375,7 +375,7 @@ func (m *menuReader) dashboard() error {
 			rows[i] = readPanelRow(r)
 		}
 		panelHome(rows)
-		fmt.Println("  " + panelKey("F", "Speed test: "+m.testProfile()) + muted("    Switch Quick / Full"))
+		fmt.Println("  " + panelKey("F", "Speed test: "+m.testProfile()) + muted("    Switch Auto / Quick / Full"))
 		k, e := m.read("  > ")
 		if e == io.EOF {
 			return nil

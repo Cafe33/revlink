@@ -172,7 +172,7 @@ func runShared(ctx context.Context, args []string) error {
 	if e = os.MkdirAll(root, 0700); e != nil {
 		return e
 	}
-	release := permitCloud(withFirewall(ctx, root), port)
+	release := permitNetworks(withFirewall(ctx, root), port, reverseNets)
 	defer release()
 	ctl := filepath.Join(dir, "control")
 	os.Remove(ctl)
@@ -185,7 +185,7 @@ func runShared(ctx context.Context, args []string) error {
 	srv := &http.Server{Handler: m, TLSConfig: m.config(), HTTP2: h2Settings(), ReadHeaderTimeout: 6 * time.Second, IdleTimeout: 90 * time.Second}
 	defer srv.Close()
 	done := make(chan error, 2)
-	go func() { done <- srv.ServeTLS(edgeOnly{ln}, "", "") }()
+	go func() { done <- srv.ServeTLS(cdnOnly{ln}, "", "") }()
 	go func() {
 		for {
 			c, e := l.Accept()

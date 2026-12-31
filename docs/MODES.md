@@ -1,4 +1,4 @@
-# RevLink 4.6.0 experimental CLI modes
+# RevLink 4.6.1 experimental CLI modes
 
 ## Directional TCP split
 Only use over two existing authenticated encrypted routes with distinct forwarded ports to the same exit. Restrict both public forwarding ports to trusted sources. The helper authenticates entry using a challenge per leg but does not encrypt payload or verify exit identity itself.

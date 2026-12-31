@@ -126,3 +126,9 @@ func (d *linkDialer) clientHandshake(ctx context.Context, raw net.Conn) (net.Con
 	}
 	return chromeHandshake(ctx, raw, d.tcp.Config, chromeALPN(d.mode))
 }
+
+// uTLS also returns at most one decrypted TLS record per Read.
+func isChromeTCP(c net.Conn) bool {
+	_, ok := c.(*utls.UConn)
+	return ok
+}

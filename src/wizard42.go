@@ -89,13 +89,13 @@ func (m *menuReader) createUnified() error {
 		addr, name, err := iranAddress(context.Background(), ip, net.DefaultResolver.LookupIP)
 		if err == nil {
 			for {
-				raw, e := m.read("  Iran CF     (optional)     > ")
+				raw, e := m.read("  Iran CDN (optional, e.g. cloudflare.example,arvan.example) > ")
 				if e != nil {
 					return e
 				}
-				cf, err := normalizeSNI(raw)
-				if err != nil || cf != "" && cf == name {
-					fmt.Println("  Use a separate proxied hostname, e.g. ir.example.com")
+				cf, second, err := parseIranCDNs(raw)
+				if err != nil || name != "" && (cf == name || second == name) {
+					fmt.Println("  Use one or two distinct proxied hostnames, without scheme or port")
 					continue
 				}
 				rawHost, e := m.read("  Kharej CF   (backup)       > ")
@@ -103,11 +103,11 @@ func (m *menuReader) createUnified() error {
 					return e
 				}
 				kh, e := normalizeSNI(rawHost)
-				if e != nil || kh != "" && kh == cf {
+				if e != nil || kh != "" && (kh == cf || kh == second) {
 					fmt.Println("  Use a separate proxied Kharej hostname")
 					continue
 				}
-				return m.createBackup(false, addr, name, cf, kh)
+				return m.createBackup(false, addr, name, raw, kh)
 			}
 		}
 		fmt.Println("  ", err)
@@ -176,13 +176,16 @@ func (m *menuReader) createBackup(cf bool, iran, name, iranCF, kh string, origin
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0, "", 0, false, "", nil}
+	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0, "", 0, false, "", nil, ""}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
 		}
 		p.Iran = iran
-		p.IranCF = iranCF
+		p.IranCF, p.IranCDN2, e = parseIranCDNs(iranCF)
+		if e != nil {
+			return e
+		}
 		p.Split = true
 		p.Compact = true
 		if kh != "" {
@@ -345,14 +348,19 @@ func (m *menuReader) joinWith(old *record) error {
 			continue
 		}
 		var unit string
+		started := time.Now()
+		progress := func(step string) {
+			fmt.Printf("  +%5.1fs  %s\n", time.Since(started).Seconds(), step)
+		}
 		if len(chosen.Picks) > 0 {
-			e = installGroup(p, chosen.Picks, ports, &unit)
+			e = installGroupProgress(p, chosen.Picks, ports, progress, &unit)
 		} else {
-			e = attach(p, selection{Mode: chosen.Mode, SNI: chosen.Name, Edge: chosen.Edge, Ports: ports, Reverse: chosen.Reverse}, chosen.Name, &unit)
+			e = attachProgress(p, selection{Mode: chosen.Mode, SNI: chosen.Name, Edge: chosen.Edge, Ports: ports, Reverse: chosen.Reverse}, chosen.Name, progress, &unit)
 		}
 		if e != nil {
 			return e
 		}
+		progress("Route verified")
 		connectedCard(p, chosen, ports, serviceStatus(unit))
 		return m.finish18(unit)
 	}
@@ -369,6 +377,9 @@ func cloudPortConflict(s sample, port int) bool {
 	return false
 }
 func attach(p pair, s selection, name string, created ...*string) error {
+	return attachProgress(p, s, name, func(string) {}, created...)
+}
+func attachProgress(p pair, s selection, name string, progress func(string), created ...*string) error {
 	secret := make([]byte, 32)
 	if _, err := rand.Read(secret); err != nil {
 		return err
@@ -457,12 +468,15 @@ func attach(p pair, s selection, name string, created ...*string) error {
 	if len(created) > 0 {
 		*created[0] = r.Name + ".service"
 	}
+	progress("1/3  Starting local service")
 	if e = installUnit(r, args); e != nil {
 		return e
 	}
+	progress("2/3  Waiting for Kharej activation")
 	if e = p.call(s); e != nil {
 		return fmt.Errorf("final activation not confirmed: %w. Check status on both hosts. If Kharej is pending remove only the new Iran entry and retry", e)
 	}
+	progress("3/3  Checking live route RTT")
 	var testErr error
 	if s.Reverse {
 		_, testErr = socketMeasure(filepath.Join(root, "speed.sock"), s.Mode, 0)

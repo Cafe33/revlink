@@ -45,7 +45,7 @@ func (d *linkDialer) edgeSettings(ctx context.Context) error {
 		return errors.New("invalid edge profile")
 	}
 	for _, ip := range d.pick.IPs {
-		if !edgeAddr(net.JoinHostPort(ip, d.edgePort)) {
+		if !cdnAddr(net.JoinHostPort(ip, d.edgePort)) {
 			return errors.New("invalid edge address")
 		}
 	}

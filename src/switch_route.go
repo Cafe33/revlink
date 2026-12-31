@@ -38,9 +38,9 @@ func (p *pair) remember(x sample) {
 	if p.tested == nil {
 		p.tested = &[]routeStat{}
 	}
-	v := routeStat{x.Mode, x.Reverse, x.Down, x.Up, x.RTT}
+	v := routeStat{x.asProbe().m, x.Reverse, x.Down, x.Up, x.RTT}
 	for i, s := range *p.tested {
-		if s.Mode == x.Mode && s.Reverse == x.Reverse {
+		if s.Mode == v.Mode && s.Reverse == x.Reverse {
 			(*p.tested)[i] = v
 			return
 		}

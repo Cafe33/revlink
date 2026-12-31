@@ -24,6 +24,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -108,7 +109,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.6.0")
+		fmt.Println("RevLink v4.6.1")
 	case "ssh32-target":
 		err = sshTarget32(os.Stdout)
 	case "ssh32":
@@ -642,7 +643,7 @@ func portal(ctx context.Context, args []string) error {
 						}
 						served.Add(1)
 						defer next.conn.Close()
-						if relay(ctx, c, next.conn, *streamIdle, &down, &up) {
+						if relayMode(ctx, *transport == "tcp", c, next.conn, *streamIdle, &down, &up) {
 							idleClosed.Add(1)
 						}
 						return
@@ -970,7 +971,7 @@ func bridgeOnce(ctx context.Context, peer, target string, allowed map[uint16]boo
 	opened.Add(1)
 	go func() {
 		defer func() { <-active; cancelClose(); c.Close(); dest.Close() }()
-		if relay(ctx, c, dest, streamIdle, nil, nil) {
+		if relayMode(ctx, dialer.mode == "tcp", c, dest, streamIdle, nil, nil) {
 			idleClosed.Add(1)
 		}
 	}()
@@ -993,6 +994,7 @@ func periodic(ctx context.Context, report func()) {
 func validIdle(d time.Duration) bool { return d == 0 || d >= time.Second }
 
 type trackedWriter struct {
+	tcp     bool
 	queue   burstQueue
 	dst     io.Writer
 	start   time.Time
@@ -1018,7 +1020,11 @@ func (w *trackedWriter) Write(p []byte) (int, error) {
 	}
 	if n > 0 {
 		w.pending += uint64(n)
-		if w.pending >= 256<<10 {
+		// On small machines let latency-sensitive streams run between TCP bursts.
+		if w.tcp && w.pending >= 64<<10 && inFlight.Load() > 4 {
+			w.flush()
+			runtime.Gosched()
+		} else if w.pending >= 256<<10 {
 			w.flush()
 		}
 		if !w.start.IsZero() {
@@ -1048,6 +1054,10 @@ var relayBuffers = sync.Pool{New: func() any {
 type readerOnly struct{ io.Reader }
 
 func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *atomic.Uint64) bool {
+	return relayMode(ctx, false, a, b, idle, toA, toB)
+}
+
+func relayMode(ctx context.Context, tcp bool, a, b net.Conn, idle time.Duration, toA, toB *atomic.Uint64) bool {
 	inFlight.Add(1)
 	defer inFlight.Add(-1)
 	done := make(chan struct{})
@@ -1059,11 +1069,14 @@ func relay(ctx context.Context, a, b net.Conn, idle time.Duration, toA, toB *ato
 	}
 	var last atomic.Int64
 	copyOne := func(dst, src net.Conn, total *atomic.Uint64) {
-		w := trackedWriter{dst: dst, start: start, last: &last, total: total}
+		w := trackedWriter{tcp: tcp && runtime.GOMAXPROCS(0) <= 2, dst: dst, start: start, last: &last, total: total}
 		defer w.flush()
 		fast, err := tcpCopy(src, &w)
 		if !fast {
 			_, tlsRead := src.(*tls.Conn)
+			if tcp && !tlsRead {
+				tlsRead = isChromeTCP(src)
+			}
 			buf := idleScratch()
 			for {
 				n, e := src.Read(*buf.p)

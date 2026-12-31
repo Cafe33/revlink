@@ -8,6 +8,7 @@ import (
 )
 
 // Bound live large scratch buffers, independent of connection count.
+var smallVM bool
 var quiet460 = os.Getenv("REVLINK_QUIET_SHRINK") == "1"
 var largeInUse atomic.Int64
 
@@ -21,7 +22,7 @@ var recordPool = sync.Pool{New: func() any { b := make([]byte, recordBytes); ret
 
 // Pack more busy TLS streams into the existing scratch budget.
 func borrowPayload() *[]byte {
-	return borrowSized(inFlight.Load() >= denseThreshold, false)
+	return borrowSized(smallVM || inFlight.Load() >= denseThreshold, false)
 }
 func borrowSized(compact, tlsRead bool) *[]byte {
 	limit := scratchLimit.Load()
@@ -79,6 +80,14 @@ func (s *scratch) adjust(n int) { s.adjustRead(n, false) }
 func (s *scratch) adjustRead(n int, tlsRead bool) {
 	if len(*s.p) == 1024 {
 		if n == 1024 {
+			// Skip one resize and one split read on the first full TLS record.
+			if smallVM && tlsRead {
+				if b := borrowSized(true, true); b != nil {
+					s.put()
+					*s = scratch{p: b}
+					return
+				}
+			}
 			s.put()
 			*s = acquireScratch()
 		}
@@ -93,7 +102,7 @@ func (s *scratch) adjustRead(n int, tlsRead bool) {
 		if s.cold >= 12 || (s.cold >= 3 && (n < 1024 || constrained.Load())) {
 			s.put()
 			*s = acquireScratch()
-		} else if (len(*s.p) > recordBytes && constrained.Load()) || (len(*s.p) > denseBytes && inFlight.Load() >= denseThreshold) {
+		} else if (len(*s.p) > recordBytes && constrained.Load()) || (len(*s.p) > denseBytes && (smallVM || inFlight.Load() >= denseThreshold)) {
 			// Keep a busy stream at record size or above if budget permits.
 			s.put()
 			*s = scratch{p: borrowSized(true, tlsRead)}
@@ -135,7 +144,7 @@ func (s *scratch) adjustRead(n int, tlsRead bool) {
 	}
 	s.hot = 0
 	// Blocking reads may hold this buffer throughout a long idle period.
-	buf := borrowSized(inFlight.Load() >= denseThreshold, tlsRead)
+	buf := borrowSized(smallVM || inFlight.Load() >= denseThreshold, tlsRead)
 	if buf == nil {
 		s.skip = 8
 		return

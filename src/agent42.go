@@ -41,6 +41,7 @@ type pair struct {
 	viaCF               bool
 	profile             string
 	tested              *[]routeStat
+	IranCDN2            string `json:",omitempty"`
 }
 type activeKey struct{}
 type selection struct {
@@ -102,10 +103,16 @@ func parseCode(s string, saved bool) (pair, error) {
 			return p, errors.New("invalid pairing origin")
 		}
 	}
+	if p.IranCDN2 != "" {
+		n, err := domain(p.IranCDN2)
+		if err != nil || n != p.IranCDN2 || p.IranCF == "" || n == p.IranCF {
+			return p, errors.New("invalid second Iran CDN hostname")
+		}
+	}
 	if p.IranCF != "" {
 		n, err := domain(p.IranCF)
 		if err != nil || n != p.IranCF || !p.Split {
-			return p, errors.New("invalid Iran Cloudflare hostname")
+			return p, errors.New("invalid Iran CDN hostname")
 		}
 	}
 	hash, h := hex.DecodeString(p.Pin)

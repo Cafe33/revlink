@@ -24,7 +24,11 @@ type edgeStatus struct {
 func (e *edgeStatus) Error() string { return e.detail }
 func edgeResponse(r *http.Response, path, protocol string) error {
 	text := fmt.Sprintf("%s %s HTTP %d%s", protocol, path, r.StatusCode, rayID(r))
-	if r.StatusCode == 403 {
+	if protocol == "gRPC" && r.StatusCode == 400 && r.Header.Get("X-Revlink-Error") == "origin-http2-required" {
+		text += " / CDN reached origin without HTTP/2; check HTTP/2 to origin and bidirectional gRPC streaming"
+	} else if protocol == "gRPC" && r.StatusCode == 200 {
+		text += fmt.Sprintf(" / invalid relay response: Content-Type=%.90q grpc-status=%.16q; check gRPC streaming to origin", r.Header.Get("Content-Type"), r.Header.Get("Grpc-Status"))
+	} else if r.StatusCode == 403 {
 		text += " / access denied; no IP retry."
 		if strings.EqualFold(r.Header.Get("Cf-Mitigated"), "challenge") {
 			text += " Cloudflare challenge indicated by Cf-Mitigated."

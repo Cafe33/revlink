@@ -72,6 +72,11 @@ func resources454() {
 		tune(hostWorkers())
 	}
 	ram := memoryBytes()
+	_, lowMemErr := os.Stat(stateRoot + "/low-ram.enabled")
+	smallVM = os.Getenv("REVLINK_LOW_RAM") == "1" || (lowMemErr == nil && os.Getenv("REVLINK_LOW_RAM") != "0")
+	if smallVM && os.Getenv("REVLINK_QUIET_SHRINK") == "" {
+		quiet460 = true
+	}
 	limit, slots := limits454(ram, runtime.GOMAXPROCS(0))
 	readyCeiling = slots
 	scratchLimit.Store(limit)

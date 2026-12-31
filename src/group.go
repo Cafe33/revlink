@@ -302,6 +302,9 @@ func groupEntry(ctx context.Context, root string) error {
 	}
 }
 func installGroup(p pair, rows []sample, ports []int, created ...*string) error {
+	return installGroupProgress(p, rows, ports, func(string) {}, created...)
+}
+func installGroupProgress(p pair, rows []sample, ports []int, progress func(string), created ...*string) error {
 	if p.Compact && !compactGroupOK(rows) {
 		return errors.New("UDP-hop cannot share a 5-port balancer with another UDP route")
 	}
@@ -374,15 +377,26 @@ func installGroup(p pair, rows []sample, ports []int, created ...*string) error 
 	if len(created) > 0 {
 		*created[0] = r.Name + ".service"
 	}
+	progress("1/3  Starting local service")
 	if e = installUnit(r, []string{"group-entry", root}); e != nil {
 		return e
 	}
+	progress("2/3  Waiting for Kharej activation")
 	if e = p.call(group); e != nil {
 		return fmt.Errorf("group activation not confirmed, inspect both sides: %w", e)
 	}
-	for range 4 {
-		time.Sleep(300 * time.Millisecond)
-		if _, e = socketMeasure(filepath.Join(root, "speed.sock"), "balance", 0); e == nil {
+	progress("3/3  Checking balancer RTT")
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 {
+			time.Sleep(300 * time.Millisecond)
+		}
+		if ctx.Err() != nil {
+			e = ctx.Err()
+			break
+		}
+		if _, e = socketMeasureCtx(ctx, filepath.Join(root, "speed.sock"), "balance", 0); e == nil {
 
 			return nil
 		}

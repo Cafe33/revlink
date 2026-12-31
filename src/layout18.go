@@ -34,7 +34,10 @@ func pairCard(p pair) {
 	if p.FallbackHost != "" {
 		field18("Kharej CF", fmt.Sprintf("%s:%d", p.FallbackHost, p.FallbackPort))
 	}
-	field18("Iran CF", p.IranCF)
+	field18("Iran CDN", p.IranCF)
+	if p.IranCDN2 != "" {
+		field18("Iran CDN 2", p.IranCDN2)
+	}
 	line()
 	fmt.Println(muted("  CONTROL TCP             ROUTES TCP / UDP          UDP HOP"))
 	fmt.Printf("  %-24d%-26s%d - %d\n", p.Base, fmt.Sprintf("%d - %d", p.Base+1, p.Base+3), p.Base+2, p.Base+4)
@@ -70,7 +73,7 @@ func routeFooter(rows, rank, group []sample) {
 			}
 			fmt.Println(s)
 			if v := r.parallel; v != nil {
-				fmt.Printf("              32 streams  %s  DL %.1f  UP %.1f Mbps\n", v.loadText(), v.dl, v.ul)
+				fmt.Printf("              %d streams  %s  DL %.2f  UP %.2f MB/s\n", v.streams, v.loadText(), v.dl/8, v.ul/8)
 			}
 		}
 		line()
@@ -110,7 +113,7 @@ func connectedCard(p pair, s sample, ports []int, status string) {
 			field18("Origin HTTPS", strconv.Itoa(p.Base))
 		}
 		if s.Reverse {
-			field18("Iran CF", s.Name)
+			field18("Iran CDN", s.Name)
 		} else {
 			field18("Kharej CF", s.Name)
 		}

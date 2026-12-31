@@ -32,7 +32,7 @@ func collectEdges(ctx context.Context, host string, lookup lookupFn, verbose boo
 	for _, a := range ips {
 		a = a.Unmap()
 		ip := a.String()
-		if !a.Is4() || seen[ip] || !edgeAddr(net.JoinHostPort(ip, "443")) {
+		if !a.Is4() || seen[ip] || !cdnAddr(net.JoinHostPort(ip, "443")) {
 			continue
 		}
 		seen[ip] = true
@@ -98,7 +98,7 @@ func liveEdges(ctx context.Context, h string) ([]string, error) {
 }
 func requireEdges(list []string) ([]string, error) {
 	if len(list) == 0 {
-		return nil, errors.New("hostname does not resolve to a Cloudflare IPv4")
+		return nil, errors.New("hostname does not resolve to a supported CDN IPv4")
 	}
 	return list, nil
 }
@@ -143,7 +143,7 @@ func (d *linkDialer) fastTCP(ctx context.Context, ips []string, dial dialEdge) (
 			addr := net.JoinHostPort(ips[idx], d.edgePort)
 			var c net.Conn
 			var err error
-			if !edgeAddr(addr) {
+			if !cdnAddr(addr) {
 				err = errors.New("invalid edge address")
 			} else {
 				budget := 1800 * time.Millisecond
