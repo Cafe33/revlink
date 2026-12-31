@@ -19,18 +19,23 @@ func TestLayout18(t *testing.T) {
 		x := sample{Mode: v.m, Reverse: v.rev, RTT: 42.6, Jitter: 1.3, Down: 1120.4, Up: 584.7}
 		if cloudMode(v.m) {
 			x.Edge = 8443
-			x.Name = p.IranCF
+			x.Name = p.FallbackHost
+			if v.rev {
+				x.Name = p.IranCF
+			}
 		}
 		rank = append(rank, x)
 	}
 	for _, name := range strings.Fields("tcp game ws wss http https h2c grpc reality udp udp-hop icmp bound gre ipip cf-ws cf-grpc") {
 		for _, rev := range []bool{false, true} {
-			if id45(rank, sample{Mode: name, Reverse: rev, Edge: func() int {
-				if cloudMode(name) {
-					return 8443
+			want := sample{Mode: name, Reverse: rev}
+			if cloudMode(name) {
+				want.Edge, want.Name = 8443, "de.example.org"
+				if rev {
+					want.Name = "ir.example.org"
 				}
-				return 0
-			}()}) == 0 {
+			}
+			if id45(rank, want) == 0 {
 				t.Fatal(name, rev)
 			}
 		}
