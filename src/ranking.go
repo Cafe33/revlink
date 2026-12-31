@@ -120,9 +120,9 @@ var foreignNames = []string{"play.google.com", "www.microsoft.com", "www.apple.c
 var iranNames = []string{"www.digikala.com", "myket.ir", "divar.ir", "www.aparat.com"}
 
 func (p pair) candidate(v probe, domainName, root string, prior *sample) (sample, error) {
-	return p.candidateCtx(context.Background(), v, domainName, root, prior)
+	return p.candidateCtx(context.Background(), v, domainName, root, prior, edgePorts)
 }
-func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string, prior *sample) (sample, error) {
+func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string, prior *sample, ports []int) (sample, error) {
 	iranHost := p.IranCF
 	second := v.m != v.transport()
 	if second {
@@ -153,7 +153,7 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 		return s, e
 	}
 	if cloudMode(v.m) && v.rev {
-		return testCloudPorts(v.m, prior, true, p.ticks(20), func(port int, ticks byte) (sample, error) {
+		return testCloudPortsOn(ports, v.m, prior, true, p.ticks(20), func(port int, ticks byte) (sample, error) {
 			if ctx.Err() != nil {
 				return sample{}, ctx.Err()
 			}
@@ -298,10 +298,13 @@ func rankedTwice(todo []probe, test func(probe, *sample) (sample, error), progre
 const cloudScoutTicks byte = 4
 
 func testCloudPorts(mode string, prior *sample, reverse bool, ticks byte, try func(int, byte) (sample, error)) (sample, error) {
+	return testCloudPortsOn(edgePorts, mode, prior, reverse, ticks, try)
+}
+func testCloudPortsOn(ports []int, mode string, prior *sample, reverse bool, ticks byte, try func(int, byte) (sample, error)) (sample, error) {
 	if prior == nil && ticks > cloudScoutTicks && ticks != liteTick && (reverse || mode != "cf-grpc") {
 		var candidates []sample
 		var stop error
-		_, err := scanCloud(mode, nil, reverse, func(port int) (sample, error) {
+		_, err := scanCloudOn(ports, mode, nil, reverse, func(port int) (sample, error) {
 			if stop != nil {
 				return sample{}, stop
 			}
@@ -336,7 +339,7 @@ func testCloudPorts(mode string, prior *sample, reverse bool, ticks byte, try fu
 		}
 		var failures []error
 		for _, c := range candidates {
-			r, e := scanCloud(mode, &c, reverse, func(port int) (sample, error) { return try(port, ticks) })
+			r, e := scanCloudOn(ports, mode, &c, reverse, func(port int) (sample, error) { return try(port, ticks) })
 			if e == nil {
 				return r, nil
 			}
@@ -347,7 +350,7 @@ func testCloudPorts(mode string, prior *sample, reverse bool, ticks byte, try fu
 		}
 		return sample{}, errors.Join(append(failures, err)...)
 	}
-	return scanCloud(mode, prior, reverse, func(port int) (sample, error) {
+	return scanCloudOn(ports, mode, prior, reverse, func(port int) (sample, error) {
 		return try(port, ticks)
 	})
 }
@@ -356,9 +359,12 @@ func bestCloud(mode string, prior *sample, try func(int) (sample, error)) (sampl
 	return scanCloud(mode, prior, false, try)
 }
 func scanCloud(mode string, prior *sample, reverse bool, try func(int) (sample, error)) (sample, error) {
+	return scanCloudOn(edgePorts, mode, prior, reverse, try)
+}
+func scanCloudOn(ports []int, mode string, prior *sample, reverse bool, try func(int) (sample, error)) (sample, error) {
 	var best sample
 	var faults []error
-	for _, port := range edgePorts {
+	for _, port := range ports {
 		if !reverse && mode == "cf-grpc" && port != 443 {
 			continue
 		}
@@ -516,9 +522,12 @@ func (orig *pair) ranking(m *menuReader, domainName string) (sample, bool, error
 	} else if !p.light && p.profile != "Guard" {
 		fmt.Println("  32 streams per protocol. D shows capacity.")
 	}
-	rows, notes := liveRanking(todo, func(v probe, prev *sample) (sample, error) {
-		return controlled(func(ctx context.Context) (sample, error) { return p.candidateCtx(ctx, v, domainName, root, prev) })
-	}, p.light, (p.profile == "Quick"))
+	test := distinctCDNPorts(func(v probe, prev *sample, ports []int) (sample, error) {
+		return controlled(func(ctx context.Context) (sample, error) {
+			return p.candidateCtx(ctx, v, domainName, root, prev, ports)
+		})
+	})
+	rows, notes := liveRanking(todo, test, p.light, p.profile == "Quick")
 	p.call(selection{Mode: "pause"})
 	if len(rows) == 0 {
 		if len(notes) == 0 {

@@ -95,7 +95,9 @@ func (m *menuReader) switchProtocol(r record) error {
 		return e
 	}
 	fmt.Println("  Testing", direction(v.rev), label(v.m), " / [q] Cancel")
-	x, e := controlled(func(ctx context.Context) (sample, error) { return p.candidateCtx(ctx, v, p.domainName, root, nil) })
+	x, e := controlled(func(ctx context.Context) (sample, error) {
+		return p.candidateCtx(ctx, v, p.domainName, root, nil, edgePorts)
+	})
 	p.call(selection{Mode: "pause"})
 	if e == errFinish || e == errSkip {
 		return nil

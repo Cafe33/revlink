@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"slices"
 	"strings"
 )
 
@@ -30,6 +31,23 @@ func (p pair) appendIranCDNs(todo []probe) []probe {
 		todo = append(todo, probe{"cdn2-ws", true}, probe{"cdn2-grpc", true})
 	}
 	return todo
+}
+
+// The ranking runs both protocols for the first hostname before the second.
+// Reserve only winners, and keep reservations local to this test run.
+func distinctCDNPorts(test func(probe, *sample, []int) (sample, error)) func(probe, *sample) (sample, error) {
+	secondPorts := slices.Clone(edgePorts)
+	return func(v probe, prior *sample) (sample, error) {
+		ports := edgePorts
+		if v.rev && v.m != v.transport() {
+			ports = secondPorts
+		}
+		r, err := test(v, prior, ports)
+		if err == nil && prior == nil && v.rev && cloudMode(v.m) && r.Edge > 0 && r.score() > 0 {
+			secondPorts = slices.DeleteFunc(secondPorts, func(port int) bool { return port == r.Edge })
+		}
+		return r, err
+	}
 }
 
 // Keep the display slots distinct during ranking. Only wire transport names

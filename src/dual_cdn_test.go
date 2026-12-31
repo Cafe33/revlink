@@ -3,10 +3,92 @@ package main
 import (
 	"encoding/base64"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestDualCDNPortRanking(t *testing.T) {
+	p := pair{IranCF: "one.example.org", IranCDN2: "two.example.org"}
+	for _, ticks := range []byte{cloudScoutTicks, 20} {
+		want := map[string]int{"cf-ws": 2053, "cf-grpc": 443, "cdn2-ws": 2083, "cdn2-grpc": 2087}
+		retests := 0
+		test := distinctCDNPorts(func(v probe, prev *sample, ports []int) (sample, error) {
+			second := v.m != v.transport()
+			if prev != nil {
+				retests++
+			}
+			return testCloudPortsOn(ports, v.transport(), prev, v.rev, ticks, func(port int, _ byte) (sample, error) {
+				if second && (port == 2053 || port == 443) {
+					t.Fatalf("CDN 2 attempted reserved TCP %d on %s", port, v.m)
+				}
+				if prev != nil && port != prev.Edge {
+					t.Fatalf("retest moved from %d to %d", prev.Edge, port)
+				}
+				rate := 100.0
+				if port == want[v.m] {
+					rate = 800
+				}
+				return sample{Reverse: v.rev, cdn2: second, RTT: 80, Down: rate, Up: rate}, nil
+			})
+		})
+		rows, notes := rankedTwice(p.appendIranCDNs(nil), test, func(int, int, string) {})
+		if len(rows) != 4 || retests != 3 {
+			t.Fatalf("rows=%d retests=%d notes=%v", len(rows), retests, notes)
+		}
+		got := map[string]sample{}
+		for _, r := range rows {
+			got[r.asProbe().m] = r
+		}
+		for mode, port := range want {
+			if got[mode].Edge != port {
+				t.Fatalf("%s selected %d, want %d", mode, got[mode].Edge, port)
+			}
+		}
+		if _, err := orderedPicks([]sample{{Mode: "gre"}, got["cdn2-grpc"], got["cf-ws"]}, "1,2,3"); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+func TestDualCDNPortScope(t *testing.T) {
+	all := slices.Clone(edgePorts)
+	if !slices.Contains(all, 2053) {
+		t.Fatal("expected 2053")
+	}
+	var seen []int
+	run := func() func(probe, *sample) (sample, error) {
+		return distinctCDNPorts(func(v probe, prior *sample, ports []int) (sample, error) {
+			seen = slices.Clone(ports)
+			r := sample{Edge: 2053, Down: 100, Up: 100, RTT: 80}
+			if v.m == "cf-grpc" {
+				return r, errFinish
+			}
+			return r, nil
+		})
+	}
+	test := run()
+	test(probe{"cf-ws", false}, nil)
+	test(probe{"cf-grpc", true}, nil)
+	test(probe{"cdn2-ws", true}, nil)
+	if !slices.Equal(seen, all) {
+		t.Fatal("direct or failed test reserved a reverse port")
+	}
+	test(probe{"cf-ws", true}, nil)
+	test(probe{"cdn2-grpc", true}, nil)
+	if slices.Contains(seen, 2053) {
+		t.Fatal("second hostname retained reserved port")
+	}
+	test(probe{"cf-ws", false}, nil)
+	if !slices.Equal(seen, all) {
+		t.Fatal("direct ports changed")
+	}
+	run()(probe{"cdn2-grpc", true}, nil)
+	if !slices.Equal(seen, all) || !slices.Equal(edgePorts, all) {
+		t.Fatal("reservation leaked across runs")
+	}
+}
 
 func TestDualCDN(t *testing.T) {
 	p := pair{IP: "192.0.2.1", Iran: "198.51.100.2", Split: true, Base: 21500, Token: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), Pin: strings.Repeat("a", 64), Until: time.Now().Unix() + 90}
