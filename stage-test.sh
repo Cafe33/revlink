@@ -10,17 +10,17 @@ case "$(uname -m)" in
 esac
 binary="bin/revlink-v462-linux-$a"
 grep -F "  $binary" SHA256SUMS | sha256sum -c -
-dst=/opt/revlink-v42/revlink-exp7
+dst=/opt/revlink-v42/revlink-exp9
 install -d -m 755 /opt/revlink-v42
 if [[ -e $dst ]] && ! cmp -s "$binary" "$dst"; then
-    echo 'A different exp7 binary already exists. No changes made.' >&2
+    echo 'A different exp9 binary already exists. No changes made.' >&2
     exit 1
 fi
 if [[ ! -e $dst ]]; then
-    tmp=$(mktemp /opt/revlink-v42/revlink-exp7.new.XXXXXXXX)
+    tmp=$(mktemp /opt/revlink-v42/revlink-exp9.new.XXXXXXXX)
     trap 'rm -f "$tmp"' EXIT
     install -m 755 "$binary" "$tmp"
-    [[ $("$tmp" version) == 'RevLink v4.6.2-exp7' ]] || exit 1
+    [[ $("$tmp" version) == 'RevLink v4.6.2-exp9' ]] || exit 1
     mv -T "$tmp" "$dst"
 fi
 "$dst" version
