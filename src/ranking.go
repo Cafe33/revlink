@@ -132,7 +132,7 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 		iranHost = p.IranCDN2
 		v.m = v.transport()
 	}
-	if p.profile != "CDNQuick" && !p.light && p.profile != "Guard" {
+	if !p.light && p.profile != "Guard" {
 		if p.profile == "Auto" && prior == nil {
 			p.profile = "screen"
 		} else if p.profile == "Quick" {
@@ -153,7 +153,10 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 		return s, e
 	}
 	if cloudMode(v.m) && v.rev {
-		return p.cdnPorts(ports, v.m, prior, true, func(port int, ticks byte) (sample, error) {
+		if v.m == "cf-ws" && isArvanHostname(ctx, iranHost) {
+			ports = arvanPortOrder(ports)
+		}
+		return testCloudPortsOn(ports, v.m, prior, true, p.ticks(20), func(port int, ticks byte) (sample, error) {
 			if ctx.Err() != nil {
 				return sample{}, ctx.Err()
 			}
@@ -171,14 +174,20 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 		if err != nil {
 			return sample{}, err
 		}
-		return p.cdnPorts(ports, v.m, prior, false, func(port int, ticks byte) (sample, error) {
+		arvanWSS := v.m == "cf-ws" && isArvanHostname(ctx, domainName)
+		if arvanWSS {
+			ports = arvanPortOrder(ports)
+		}
+		return testCloudPortsOn(ports, v.m, prior, false, p.ticks(20), func(port int, ticks byte) (sample, error) {
 			if ctx.Err() != nil {
 				return sample{}, ctx.Err()
 			}
-			if tty {
-				fmt.Printf("\r  %s / testing origin %d   ", label(v.m), port)
-			} else {
-				fmt.Printf("[%d] ", port)
+			if !arvanWSS {
+				if tty {
+					fmt.Printf("\r  %s / testing origin %d   ", label(v.m), port)
+				} else {
+					fmt.Printf("[%d] ", port)
+				}
 			}
 			if err := p.call(selection{Mode: v.m, SNI: domainName, Edge: port}); err != nil {
 				return sample{}, err
@@ -486,19 +495,17 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 	defer unlock()
 	p.light = p.Split && m.testProfile() == "Light"
 	p.profile = m.testProfile()
-	if scope == probeCDN {
-		p.light = false
-		p.profile = "CDNQuick"
-	}
 	if p.profile == "Quick" && hostWorkers() > 1 && trafficBusy() {
 		p.profile = "Guard"
 		fmt.Println("  Busy host / 200 ms single streams only. Full overrides protection.")
 	}
-	todo := scope.filter(p.probes(domainName))
+	fmt.Println("  Test scope: " + scope.label())
+	todo, _ := p.filterArvan(scope.filter(p.probes(domainName)), domainName, func(host string) bool {
+		return isArvanHostname(context.Background(), host)
+	})
 	if len(todo) == 0 {
 		return sample{}, false, errors.New("no available routes in selected category")
 	}
-	fmt.Println("  Test scope: " + scope.label())
 	root, e := os.MkdirTemp("", "rv45-")
 
 	if e != nil {
@@ -512,9 +519,7 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(old)
 	defer p.call(selection{Mode: "pause"})
-	if p.profile == "CDNQuick" {
-		fmt.Println("  Short single-stream authenticated check only.")
-	} else if p.light {
+	if p.light {
 		fmt.Println("Light check: capped at ~2 Mbps payload. Not capacity.")
 	} else if p.profile == "Guard" {
 		fmt.Println("  Existing traffic detected; avoiding parallel load.")
@@ -529,7 +534,7 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 		fmt.Println("  32 streams per protocol / top 3 measured again")
 	} else if p.profile == "Auto" {
 		fmt.Println("  16 streams per protocol / top 3 verified with 32")
-	} else if !p.light && p.profile != "Guard" && p.profile != "CDNQuick" {
+	} else if !p.light && p.profile != "Guard" {
 		fmt.Println("  32 streams per protocol. D shows capacity.")
 	}
 	test := distinctCDNPorts(func(v probe, prev *sample, ports []int) (sample, error) {
@@ -537,25 +542,6 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 			return p.candidateCtx(ctx, v, domainName, root, prev, ports)
 		})
 	})
-	if p.profile == "CDNQuick" {
-		fmt.Println("  CDN quick: WSS first; port 443 last; first verified bidirectional route wins.")
-		x, notes, err := firstCDNRoute(todo, func(v probe) (sample, error) {
-			fmt.Printf("  %s / %s\n", direction(v.rev), label(v.m))
-			return test(v, nil)
-		})
-		if err != nil {
-			for _, n := range notes {
-				fmt.Println(strconv.QuoteToASCII(n))
-			}
-			if err == errFinish {
-				return sample{}, false, nil
-			}
-			return sample{}, false, err
-		}
-		orig.remember(x)
-		fmt.Printf("  Selected %s / RTT %.1f ms / no further port tests\n", pretty(x), x.RTT)
-		return x, true, nil
-	}
 	rows, notes := liveRanking(todo, test, p.light, p.profile == "Quick")
 	p.call(selection{Mode: "pause"})
 	if len(rows) == 0 {

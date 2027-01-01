@@ -513,7 +513,11 @@ func (d *linkDialer) dialExtra(ctx context.Context, addr string) (net.Conn, erro
 		if d.routeID != "" {
 			headers.Set("X-Revlink-Route", d.routeID)
 		}
-		ws, r, err := dial.DialContext(deadline, scheme+"://"+addr+path, headers)
+		endpoint := scheme + "://" + addr + path
+		if d.mode == "cf-ws" && !d.pairing && validRouteSelector(d.routeID) {
+			endpoint += "?rvroute=" + d.routeID
+		}
+		ws, r, err := dial.DialContext(deadline, endpoint, headers)
 		if err != nil {
 			if r != nil {
 				if cloudMode(d.mode) {

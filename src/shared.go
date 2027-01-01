@@ -52,7 +52,13 @@ func (m *sharedMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	key := registration{host, mode, r.Header.Get("X-Revlink-Route")}
+	id, valid := sharedRouteSelector(r, mode)
+	if !valid {
+		w.Header().Set("X-Revlink-Error", "invalid-route-selector")
+		http.NotFound(w, r)
+		return
+	}
+	key := registration{host, mode, id}
 	m.RLock()
 	h := m.routes[key]
 	// An older peer can only be routed if the hostname and mode are unambiguous.
@@ -69,11 +75,48 @@ func (m *sharedMux) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	m.RUnlock()
 	if h == nil {
+		w.Header().Set("X-Revlink-Error", "route-not-registered")
 		http.NotFound(w, r)
 		return
 	}
 	h.ServeHTTP(w, r)
 }
+
+// The route ID is only a selector. Retain the existing header and allow
+// the same opaque ID in the WSS query when an intermediary omits the header.
+// Inner TLS certificate and token authentication are unchanged.
+func validRouteSelector(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, ch := range id {
+		if !(ch >= '0' && ch <= '9' || ch >= 'a' && ch <= 'f') {
+			return false
+		}
+	}
+	return true
+}
+func sharedRouteSelector(r *http.Request, mode string) (string, bool) {
+	h := r.Header.Values("X-Revlink-Route")
+	if len(h) > 1 {
+		return "", false
+	}
+	id := r.Header.Get("X-Revlink-Route")
+	if id != "" && !validRouteSelector(id) {
+		return "", false
+	}
+	if mode == "cf-ws" {
+		q, ok := r.URL.Query()["rvroute"]
+		if ok {
+			if len(q) != 1 || !validRouteSelector(q[0]) || id != "" && id != q[0] {
+				return "", false
+			}
+			id = q[0]
+		}
+	}
+	return id, true
+}
+
 func (m *sharedMux) register(parent context.Context, c net.Conn, dir string) {
 	defer c.Close()
 	c.SetDeadline(time.Now().Add(5 * time.Second))
@@ -82,13 +125,8 @@ func (m *sharedMux) register(parent context.Context, c net.Conn, dir string) {
 		return
 	}
 	n, e := domain(k.Host)
-	if e != nil || n != k.Host || !cloudMode(k.Mode) || len(k.ID) != 32 {
+	if e != nil || n != k.Host || !cloudMode(k.Mode) || !validRouteSelector(k.ID) {
 		return
-	}
-	for _, ch := range k.ID {
-		if !(ch >= 'a' && ch <= 'f' || ch >= '0' && ch <= '9') {
-			return
-		}
 	}
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
@@ -267,22 +305,68 @@ func joinShared(ctx context.Context, port int, host, mode, id string) (context.C
 			return nil, nil, fmt.Errorf("shared origin %s unavailable (%s), check journalctl -u revlink-cf-%s: %w", p, out, p, e)
 		}
 	}
-	c.SetDeadline(time.Now().Add(5 * time.Second))
-	var ack [1]byte
-	if json.NewEncoder(c).Encode(k) != nil {
-		c.Close()
+	c, e = registerSharedRoute(ctx, c, k, func(cx context.Context) (net.Conn, error) {
+		return (&net.Dialer{Timeout: time.Second}).DialContext(cx, "unix", ctl)
+	})
+	if e != nil {
 		l.Close()
-		return nil, nil, errors.New("origin registration failed")
+		return nil, nil, e
 	}
-	if _, e = io.ReadFull(c, ack[:]); e != nil || ack[0] != 1 {
-		c.Close()
-		l.Close()
-		return nil, nil, errors.New("origin refused route")
-	}
-	c.SetDeadline(time.Time{})
 	next, cancel := context.WithCancel(context.WithValue(ctx, sharedKey{}, l))
 	closeAll := sync.OnceFunc(func() { cancel(); l.Close(); c.Close() })
 	go func() { io.Copy(io.Discard, c); closeAll() }()
 	context.AfterFunc(next, closeAll)
 	return next, closeAll, nil
+}
+
+// A service restart can briefly overlap old registration cleanup.
+// Do not delete a live socket or restart a listener used by other routes.
+func registerSharedRoute(ctx context.Context, c net.Conn, k registration, dial func(context.Context) (net.Conn, error)) (net.Conn, error) {
+	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
+	defer cancel()
+	var last error
+	for {
+		if err := ctx.Err(); err != nil {
+			if c != nil {
+				c.Close()
+			}
+			return nil, fmt.Errorf("origin registration %s unavailable: %w", k.Mode, errors.Join(last, err))
+		}
+		if c == nil {
+			var err error
+			c, err = dial(ctx)
+			if err != nil {
+				last = err
+			}
+		}
+		if c != nil {
+			until, _ := ctx.Deadline()
+			t := time.Now().Add(time.Second)
+			if until.Before(t) {
+				t = until
+			}
+			c.SetDeadline(t)
+			var ack [1]byte
+			err := json.NewEncoder(c).Encode(k)
+			if err == nil {
+				_, err = io.ReadFull(c, ack[:])
+			}
+			if err == nil && ack[0] == 1 {
+				c.SetDeadline(time.Time{})
+				return c, nil
+			}
+			if err == nil {
+				err = errors.New("origin refused route")
+			}
+			last = err
+			c.Close()
+			c = nil
+		}
+		timer := time.NewTimer(150 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
 }

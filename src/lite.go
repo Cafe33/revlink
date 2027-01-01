@@ -18,7 +18,7 @@ func (p pair) ticks(t byte) byte {
 	if p.profile == "16full" {
 		return 72
 	}
-	if (p.profile == "Quick" || p.profile == "CDNQuick") && (t == 10 || t == 20) {
+	if (p.profile == "Quick") && (t == 10 || t == 20) {
 		return 4
 	}
 	if p.light {

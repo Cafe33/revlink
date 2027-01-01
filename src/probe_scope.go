@@ -14,7 +14,6 @@ const (
 	probeReverse
 	probeDirect
 	probeCDN
-	probeCDNBenchmark
 )
 
 func (scope probeScope) label() string {
@@ -26,9 +25,7 @@ func (scope probeScope) label() string {
 	case probeDirect:
 		return "Direct only (non-CDN)"
 	case probeCDN:
-		return "CDN quick (first working route)"
-	case probeCDNBenchmark:
-		return "CDN benchmark (all routes)"
+		return "CDN only (all configured CDN routes)"
 	}
 	return "Unknown"
 }
@@ -40,7 +37,7 @@ func (scope probeScope) filter(todo []probe) []probe {
 		if scope == probeAll ||
 			scope == probeReverse && v.rev && !cdn ||
 			scope == probeDirect && !v.rev && !cdn ||
-			(scope == probeCDN || scope == probeCDNBenchmark) && cdn {
+			scope == probeCDN && cdn {
 			selected = append(selected, v)
 		}
 	}
@@ -49,8 +46,8 @@ func (scope probeScope) filter(todo []probe) []probe {
 
 func (m *menuReader) chooseProbeScope(todo []probe) (probeScope, bool, error) {
 	header("Protocol test / Iran")
-	fmt.Println(muted("  Choose routes to test. CDN quick stops on the first working route."))
-	for s := probeAll; s <= probeCDNBenchmark; s++ {
+	fmt.Println(muted("  Choose which routes to benchmark. No other category will be tested."))
+	for s := probeAll; s <= probeCDN; s++ {
 		n := len(s.filter(todo))
 		status := fmt.Sprintf("%d routes", n)
 		if n == 0 {
@@ -70,8 +67,8 @@ func (m *menuReader) chooseProbeScope(todo []probe) (probeScope, bool, error) {
 		}
 		n, err := strconv.Atoi(raw)
 		s := probeScope(n)
-		if err != nil || s < probeAll || s > probeCDNBenchmark {
-			fmt.Println(gold("  Enter 1, 2, 3, 4, 5 or 0."))
+		if err != nil || s < probeAll || s > probeCDN {
+			fmt.Println(gold("  Enter 1, 2, 3, 4 or 0."))
 			continue
 		}
 		if len(s.filter(todo)) == 0 {
