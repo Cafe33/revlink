@@ -88,11 +88,10 @@ func (p pair) rawControlWSS(ctx context.Context, endpoint controlEndpoint) (net.
 	if err != nil {
 		return nil, err
 	}
-	ips, err := liveEdges(ctx, endpoint.Host)
+	ips, err := d.edgeCandidates(ctx)
 	if err != nil {
 		return nil, err
 	}
-	ips = prioritize(ips, d.preferred)
 	return tryEdges(ctx, ips, 0, func(cx context.Context, ip string) (net.Conn, error) {
 		q := d
 		if ip != "" {

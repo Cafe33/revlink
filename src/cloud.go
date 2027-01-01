@@ -434,13 +434,9 @@ func (d *linkDialer) webDial(ctx context.Context, n, a string) (net.Conn, error)
 	if d.edgeConnect != nil {
 		return d.edgeConnect(ctx, n, a)
 	}
-	ips := d.pick.IPs
-	if len(ips) == 0 {
-		list, e := liveEdges(ctx, d.edgeHost)
-		if e != nil {
-			return nil, e
-		}
-		ips = prioritize(list, d.preferred)
+	ips, e := d.edgeCandidates(ctx)
+	if e != nil {
+		return nil, e
 	}
 	c, e := d.fastTCP(ctx, ips, d.tcp.NetDialer.DialContext)
 	if e == nil {
