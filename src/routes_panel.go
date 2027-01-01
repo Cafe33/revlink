@@ -70,7 +70,7 @@ func (m *menuReader) retest(r record) error {
 		return m.joinWith(&r)
 	}
 	defer p.call(selection{Mode: "pause"})
-	s, ok, e := p.ranking(m, p.domainName)
+	s, ok, e := p.ranking(m, p.domainName, probeAll)
 	if e != nil || !ok {
 		return e
 	}

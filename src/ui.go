@@ -38,7 +38,7 @@ func header(name string) {
 	if demo {
 		badge = gold("  DEMO  /  SIMULATED DATA")
 	}
-	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.6.2 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
+	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.6.2-exp4 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
 	line()
 }
 func menuTitle(title string, items []string) {
@@ -315,7 +315,7 @@ func preview() error {
 	demo = true
 	m := &menuReader{input: bufio.NewScanner(os.Stdin)}
 	for {
-		i, e := m.choice("RevLink v4.6.2", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
+		i, e := m.choice("RevLink v4.6.2-exp4", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
 		if e != nil || i == 7 {
 			return nil
 		}
@@ -346,6 +346,14 @@ func preview() error {
 		if name != "" {
 			todo = append(todo, probe{"cf-ws", false}, probe{"cf-grpc", false})
 		}
+		scope, yes, e := m.chooseProbeScope(todo)
+		if e != nil {
+			return nil
+		}
+		if !yes {
+			continue
+		}
+		todo = scope.filter(todo)
 		idx := 0
 		rows, _ := liveRanking(todo, func(x probe, prev *sample) (sample, error) {
 			idx++

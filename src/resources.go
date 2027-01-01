@@ -3,8 +3,10 @@ package main
 import (
 	"log"
 	"os"
+	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -28,13 +30,56 @@ func memoryBytes() int64 {
 			break
 		}
 	}
-	for _, p := range []string{"/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"} {
-		if x, e := strconv.ParseInt(readText(p), 10, 64); e == nil && x > 0 && (n == 0 || x < n) {
-			n = x
-		}
+	if runtime.GOOS == "linux" {
+		n = minPositive(n, cgroupMemoryLimit("/sys/fs/cgroup", readText("/proc/self/cgroup")))
 	}
 	return n
 }
+func minPositive(a, b int64) int64 {
+	if b <= 0 {
+		return a
+	}
+	if a <= 0 || b < a {
+		return b
+	}
+	return a
+}
+
+// A systemd service can have its own cgroup limit below the host or root
+// cgroup limit. Walk ancestors and ignore unlimited or malformed values.
+func cgroupMemoryLimit(root, membership string) int64 {
+	var limit int64
+	walk := func(base, rel, filename string) {
+		dir := filepath.Join(base, strings.TrimPrefix(filepath.Clean("/"+rel), "/"))
+		for {
+			if v, e := strconv.ParseInt(strings.TrimSpace(readText(filepath.Join(dir, filename))), 10, 64); e == nil && v > 0 && v < 1<<60 {
+				limit = minPositive(limit, v)
+			}
+			if dir == base {
+				break
+			}
+			dir = filepath.Dir(dir)
+		}
+	}
+	walk(root, "", "memory.max")
+	walk(filepath.Join(root, "memory"), "", "memory.limit_in_bytes")
+	for _, line := range strings.Split(membership, "\n") {
+		parts := strings.SplitN(line, ":", 3)
+		if len(parts) != 3 {
+			continue
+		}
+		if parts[0] == "0" && parts[1] == "" {
+			walk(root, parts[2], "memory.max")
+		}
+		for _, c := range strings.Split(parts[1], ",") {
+			if c == "memory" {
+				walk(filepath.Join(root, "memory"), parts[2], "memory.limit_in_bytes")
+			}
+		}
+	}
+	return limit
+}
+
 func limits454(n int64, cpu int) (int64, int) {
 	if n <= 0 {
 		n = 2048 * mib
@@ -49,6 +94,21 @@ func limits454(n int64, cpu int) (int64, int) {
 func processLimit(ram int64) int64 {
 	return max(int64(32*mib), min(ram/8, int64(256*mib)))
 }
+
+// Keep the aggregate soft target proportional to the number of local
+// tunnel services, without forcing a single busy service below 32 MiB.
+func sharedProcessLimit(ram int64, workers int, low bool) int64 {
+	target := processLimit(ram)
+	if ram <= 0 {
+		return target
+	}
+	share := ram / 2 / int64(max(1, workers))
+	if low {
+		share = min(share, int64(128*mib))
+	}
+	return max(int64(32*mib), min(target, share))
+}
+
 func init() { scratchLimit.Store(64 * mib) }
 
 // Reduce scheduler contention on shared hosts. Respect explicit operator settings.
@@ -57,6 +117,15 @@ func workerWidth(cpu, processes int) int {
 		return max(1, cpu)
 	}
 	return min(cpu, max(1, (2*cpu+processes-1)/processes))
+}
+
+// Reduce GC CPU while busy only with ample measured headroom; restore the
+// conservative baseline when pressure returns or activity disappears.
+func gcTarget(base int, active, used, limit int64, pressure bool) int {
+	if pressure || active < 16 || limit <= 0 || limit >= 1<<60 || used >= limit/2 {
+		return base
+	}
+	return min(100, base+25)
 }
 func resources454() {
 	cpu := runtime.GOMAXPROCS(0)
@@ -68,49 +137,63 @@ func resources454() {
 			}
 		}
 	}
+	workers := hostWorkers()
 	if auto {
-		tune(hostWorkers())
+		tune(workers)
 	}
+	busyThreshold.Store(thresholdForCPU(runtime.GOMAXPROCS(0)))
 	ram := memoryBytes()
 	_, lowMemErr := os.Stat(stateRoot + "/low-ram.enabled")
-	smallVM = os.Getenv("REVLINK_LOW_RAM") == "1" || (lowMemErr == nil && os.Getenv("REVLINK_LOW_RAM") != "0")
+	lowRAM := os.Getenv("REVLINK_LOW_RAM")
+	smallVM = lowRAM == "1" || (lowRAM != "0" && (lowMemErr == nil || (ram > 0 && ram <= 1024*mib)))
 	if smallVM && os.Getenv("REVLINK_QUIET_SHRINK") == "" {
 		quiet460 = true
 	}
 	limit, slots := limits454(ram, runtime.GOMAXPROCS(0))
 	readyCeiling = slots
+	limit = shareScratch(limit, ram, workers)
 	scratchLimit.Store(limit)
-	if ram > 0 && os.Getenv("GOMEMLIMIT") == "" {
-		debug.SetMemoryLimit(processLimit(ram))
+	autoMemory := ram > 0 && os.Getenv("GOMEMLIMIT") == ""
+	if autoMemory {
+		debug.SetMemoryLimit(sharedProcessLimit(ram, workers, smallVM))
 	}
-	if os.Getenv("GOGC") == "" {
-		// Allow more allocation between collections on larger hosts, retaining the soft limit.
-		gc := 50
-		if ram >= 4*1024*mib {
-			gc = 85
-		}
-		debug.SetGCPercent(gc)
+	autoGC := os.Getenv("GOGC") == ""
+	baseGC := 50
+	if ram >= 4*1024*mib {
+		baseGC = 85
 	}
+	if autoGC {
+		debug.SetGCPercent(baseGC)
+	}
+
 	go func() {
 		tick := time.NewTicker(5 * time.Second)
 		defer tick.Stop()
 		var prev uint64
 		var priorCPU int64
-		var steps, idle int
+		var steps, idle, candidateTicks int
+		currentGC := baseGC
+		samples := []metrics.Sample{
+			{Name: "/memory/classes/total:bytes"},
+			{Name: "/memory/classes/heap/released:bytes"},
+			{Name: "/memory/classes/heap/free:bytes"},
+			{Name: "/memory/classes/heap/objects:bytes"},
+		}
 		for range tick.C {
-			var ms runtime.MemStats
-			runtime.ReadMemStats(&ms)
+			metrics.Read(samples)
+			used := int64(samples[0].Value.Uint64() - samples[1].Value.Uint64())
+			freeHeap := samples[2].Value.Uint64()
+			liveHeap := samples[3].Value.Uint64()
 			// After 30 s with no streams, hand unused heap back to the kernel.
 			if inFlight.Load() == 0 {
 				idle++
 			} else {
 				idle = 0
 			}
-			if idle == 6 && ms.HeapIdle-ms.HeapReleased > 4*mib {
+			if idle == 6 && freeHeap > 4*mib && (smallVM || constrained.Load()) {
 				debug.FreeOSMemory()
 			}
 			cap := debug.SetMemoryLimit(-1)
-			used := int64(ms.Sys - ms.HeapReleased)
 			if used > cap-cap/4 {
 				constrained.Store(true)
 			} else if used < cap/2 {
@@ -120,7 +203,31 @@ func resources454() {
 				base, _ := limits454(ram, runtime.GOMAXPROCS(0))
 				workers := hostWorkers()
 				tune(workers)
+				busyThreshold.Store(thresholdForCPU(runtime.GOMAXPROCS(0)))
+				if autoMemory {
+					target := sharedProcessLimit(ram, workers, smallVM)
+					if target != debug.SetMemoryLimit(-1) {
+						debug.SetMemoryLimit(target)
+					}
+				}
 				limit = shareScratch(base, ram, workers)
+			}
+			if autoGC {
+				next := gcTarget(baseGC, inFlight.Load(), used, debug.SetMemoryLimit(-1), constrained.Load())
+				if next < currentGC {
+					debug.SetGCPercent(next)
+					currentGC = next
+					candidateTicks = 0
+				} else if next > currentGC {
+					candidateTicks++
+					if candidateTicks >= 3 {
+						debug.SetGCPercent(next)
+						currentGC = next
+						candidateTicks = 0
+					}
+				} else {
+					candidateTicks = 0
+				}
 			}
 			target := limit
 			if constrained.Load() {
@@ -135,7 +242,7 @@ func resources454() {
 				if bytes > prev && cpu > priorCPU {
 					ratio = float64(cpu-priorCPU) * 1000 / float64(bytes-prev)
 				}
-				log.Printf("Resources active=%d scratch_KiB=%d budget_KiB=%d heap_KiB=%d relay_bytes=%d process_cpu_s_per_GB=%.3f", inFlight.Load(), largeInUse.Load()/1024, target/1024, ms.HeapAlloc/1024, bytes-prev, ratio)
+				log.Printf("Resources active=%d scratch_KiB=%d budget_KiB=%d heap_KiB=%d relay_bytes=%d process_cpu_s_per_GB=%.3f", inFlight.Load(), largeInUse.Load()/1024, target/1024, liveHeap/1024, bytes-prev, ratio)
 				prev, priorCPU = bytes, cpu
 			} else if steps%6 == 0 {
 				prev, priorCPU = totalBytes.Load(), cpuMicros()

@@ -477,7 +477,7 @@ func draw45(rows, rank, group []sample, light bool) {
 	}
 	routeFooter(rows, rank, group)
 }
-func (orig *pair) ranking(m *menuReader, domainName string) (sample, bool, error) {
+func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (sample, bool, error) {
 	p := *orig
 	unlock, err := testLock()
 	if err != nil {
@@ -490,7 +490,11 @@ func (orig *pair) ranking(m *menuReader, domainName string) (sample, bool, error
 		p.profile = "Guard"
 		fmt.Println("  Busy host / 200 ms single streams only. Full overrides protection.")
 	}
-	todo := p.probes(domainName)
+	todo := scope.filter(p.probes(domainName))
+	if len(todo) == 0 {
+		return sample{}, false, errors.New("no available routes in selected category")
+	}
+	fmt.Println("  Test scope: " + scope.label())
 	root, e := os.MkdirTemp("", "rv45-")
 
 	if e != nil {

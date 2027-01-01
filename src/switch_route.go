@@ -78,6 +78,25 @@ func (m *menuReader) switchProtocol(r record) error {
 		return errors.New("invalid route")
 	}
 	v := choices[i-1]
+	ports := edgePorts
+	if v.rev && cloudMode(v.transport()) {
+		for {
+			raw, err := m.read("  CDN origin port (443,8443,2053,2083,2087,2096 / Enter auto / 0 back) > ")
+			if err != nil || raw == "0" {
+				return err
+			}
+			if raw == "" {
+				break
+			}
+			if !allowedEdge(v.transport(), raw) {
+				fmt.Println("  Select one of the listed HTTPS ports.")
+				continue
+			}
+			port, _ := strconv.Atoi(raw)
+			ports = []int{port}
+			break
+		}
+	}
 	unlock, e := testLock()
 	if e != nil {
 		return e
@@ -96,7 +115,7 @@ func (m *menuReader) switchProtocol(r record) error {
 	}
 	fmt.Println("  Testing", direction(v.rev), label(v.m), " / [q] Cancel")
 	x, e := controlled(func(ctx context.Context) (sample, error) {
-		return p.candidateCtx(ctx, v, p.domainName, root, nil, edgePorts)
+		return p.candidateCtx(ctx, v, p.domainName, root, nil, ports)
 	})
 	p.call(selection{Mode: "pause"})
 	if e == errFinish || e == errSkip {

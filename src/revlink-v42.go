@@ -109,7 +109,7 @@ func main() {
 	case "edge-pick":
 		err = edgePick(ctx, os.Args[2:])
 	case "version":
-		fmt.Println("RevLink v4.6.2")
+		fmt.Println("RevLink v4.6.2-exp4")
 	case "ssh32-target":
 		err = sshTarget32(os.Stdout)
 	case "ssh32":
@@ -487,6 +487,9 @@ func portal(ctx context.Context, args []string) error {
 	}
 	log.Printf("Portal ready: Bridge %s, clients %s", link.Addr(), strings.Join(addresses, ", "))
 	var served, missed, rejected, rejectedIP, idleClosed, down, up, renewSeq atomic.Uint64
+	if cloudMode(*transport) && len(token) > 0 {
+		renewSeq.Store(uint64(token[0]))
+	}
 	var ipMu sync.Mutex
 	byIP := make(map[string]int)
 	previousDown, previousUp, previousAt := uint64(0), uint64(0), time.Now()
@@ -900,8 +903,7 @@ func bridgeOnce(ctx context.Context, peer, target string, allowed map[uint16]boo
 	b, err = readByte(c)
 	readyCount.Add(-1)
 	if err != nil {
-		var timeout net.Error
-		if (errors.As(err, &timeout) && timeout.Timeout()) || (dialer.mode == "reality" && errors.Is(err, io.EOF) && time.Since(idleStarted) >= 37*time.Second) {
+		if expectedIdleRenew(dialer.mode, time.Since(idleStarted), err) {
 			return errIdleRenew
 		}
 		return err
@@ -1004,7 +1006,8 @@ type trackedWriter struct {
 }
 
 func (w *trackedWriter) Write(p []byte) (int, error) {
-	busy := inFlight.Load() > int64(cap(bulkSlots))
+	active := inFlight.Load()
+	busy := active > bulkBusyThreshold()
 	short := busy && w.queue.classify(len(p), time.Now())
 	track := short
 	if track {
@@ -1021,7 +1024,7 @@ func (w *trackedWriter) Write(p []byte) (int, error) {
 	if n > 0 {
 		w.pending += uint64(n)
 		// On small machines let latency-sensitive streams run between TCP bursts.
-		if w.tcp && w.pending >= 64<<10 && inFlight.Load() > 4 {
+		if w.tcp && w.pending >= 64<<10 && active > 4 {
 			w.flush()
 			runtime.Gosched()
 		} else if w.pending >= 256<<10 {
