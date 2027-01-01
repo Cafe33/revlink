@@ -18,6 +18,7 @@ func TestProbeScopeAllCategories(t *testing.T) {
 		{probeReverse, []probe{todo[3], todo[4]}},
 		{probeDirect, todo[:3]},
 		{probeCDN, todo[5:]},
+		{probeCDNBenchmark, todo[5:]},
 	} {
 		got := tc.s.filter(todo)
 		if !reflect.DeepEqual(got, tc.want) {
@@ -47,7 +48,7 @@ func TestProbeScopeChoice(t *testing.T) {
 		want  probeScope
 		ok    bool
 	}{
-		{"1\n", probeAll, true}, {"2\n", probeReverse, true}, {"3\n", probeDirect, true}, {"4\n", probeCDN, true},
+		{"1\n", probeAll, true}, {"2\n", probeReverse, true}, {"3\n", probeDirect, true}, {"4\n", probeCDN, true}, {"5\n", probeCDNBenchmark, true},
 		{"9\nno\n4\n", probeCDN, true}, {"\n", probeAll, true}, {"0\n", 0, false},
 	} {
 		m := menuReader{input: bufio.NewScanner(strings.NewReader(tc.input))}

@@ -99,10 +99,13 @@ func tryEdges(ctx context.Context, ips []string, first int, run edgeTry) (net.Co
 		return nil, e
 	}
 	end := time.Now().Add(18 * time.Second)
+	if deadline, ok := ctx.Deadline(); ok && deadline.Before(end) {
+		end = deadline
+	}
 	seen := map[string]bool{}
 	var last error = context.DeadlineExceeded
 	// First attempt may use an existing HTTP/2 connection or a faster TCP runner-up.
-	for i := -1; i < len(ips) && len(seen) < 3; i++ {
+	for i := -1; i < len(ips); i++ {
 		ip := ips[(first+max(0, i))%len(ips)]
 		if seen[ip] {
 			continue

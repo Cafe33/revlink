@@ -38,7 +38,7 @@ func header(name string) {
 	if demo {
 		badge = gold("  DEMO  /  SIMULATED DATA")
 	}
-	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.6.2-exp4 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
+	fmt.Println("  " + paint("1;30;106", "  R  ") + aqua("  REVLINK ") + muted("4.6.2-exp5 /   ") + paint("1;97", fmt.Sprintf("%-22s", name)) + badge)
 	line()
 }
 func menuTitle(title string, items []string) {
@@ -315,7 +315,7 @@ func preview() error {
 	demo = true
 	m := &menuReader{input: bufio.NewScanner(os.Stdin)}
 	for {
-		i, e := m.choice("RevLink v4.6.2-exp4", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
+		i, e := m.choice("RevLink v4.6.2-exp5", "New tunnel", "Pairing information", "Tunnel status", "Speed test", "Remove tunnel", "Remove all", "Exit", "ICMP diagnostics", "Toggle local ping [demo]", "Live health")
 		if e != nil || i == 7 {
 			return nil
 		}
@@ -344,7 +344,7 @@ func preview() error {
 		}
 		todo := plan(false, "auto")
 		if name != "" {
-			todo = append(todo, probe{"cf-ws", false}, probe{"cf-grpc", false})
+			todo = append(todo, probe{"cf-ws", false}, probe{"cf-grpc", false}, probe{"cf-ws", true}, probe{"cf-grpc", true})
 		}
 		scope, yes, e := m.chooseProbeScope(todo)
 		if e != nil {
@@ -355,7 +355,7 @@ func preview() error {
 		}
 		todo = scope.filter(todo)
 		idx := 0
-		rows, _ := liveRanking(todo, func(x probe, prev *sample) (sample, error) {
+		demoTest := func(x probe, prev *sample) (sample, error) {
 			idx++
 			time.Sleep(50 * time.Millisecond)
 			a := sample{Mode: x.m, Reverse: x.rev, Down: float64(1450 - idx*22), Up: float64(610 - idx*9), RTT: float64(32 + idx%11), Jitter: float64(idx % 5)}
@@ -367,13 +367,26 @@ func preview() error {
 			}
 			if x.m == "cf-ws" {
 				a.Edge = 8443
+				if scope == probeCDN {
+					a.Edge = 2083
+				}
 			}
 			if x.m == "cf-grpc" {
 				a.Edge = 443
 			}
 			return a, nil
-		})
-		v, yes, e := m.chooseRank(rows, groupOptions(rows), nil, false)
+		}
+		var v sample
+		if scope == probeCDN {
+			v, _, e = firstCDNRoute(todo, func(x probe) (sample, error) { return demoTest(x, nil) })
+			yes = e == nil
+			if yes {
+				fmt.Println("  Selected first working CDN route:", pretty(v))
+			}
+		} else {
+			rows, _ := liveRanking(todo, demoTest)
+			v, yes, e = m.chooseRank(rows, groupOptions(rows), nil, false)
+		}
 		if len(v.Picks) > 0 {
 			v.Mode = "balance"
 		}
