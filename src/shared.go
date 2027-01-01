@@ -163,7 +163,7 @@ func runShared(ctx context.Context, args []string) error {
 	if e := os.MkdirAll(dir, 0700); e != nil {
 		return e
 	}
-	ln, e := net.Listen("tcp4", "0.0.0.0:"+args[0])
+	ln, e := linkTCP("0.0.0.0:" + args[0])
 	if e != nil {
 		return e
 	}
@@ -250,8 +250,8 @@ func joinShared(ctx context.Context, port int, host, mode, id string) (context.C
 		p := strconv.Itoa(port)
 		start, stop := context.WithTimeout(ctx, 25*time.Second)
 		defer stop()
-		deadline,_:=start.Deadline()
-out, err := exec.CommandContext(start, "systemd-run", "--collect", "--quiet", "--unit=revlink-cf-"+p, exe, "shared-origin", p).CombinedOutput()
+		deadline, _ := start.Deadline()
+		out, err := exec.CommandContext(start, "systemd-run", "--collect", "--quiet", "--unit=revlink-cf-"+p, exe, "shared-origin", p).CombinedOutput()
 		for start.Err() == nil {
 			c, e = net.DialTimeout("unix", ctl, time.Second)
 			if e == nil {

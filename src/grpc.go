@@ -31,6 +31,12 @@ func (g rpcWriter) Write(b []byte) (int, error) {
 		}
 		return total, nil
 	}
+	if len(b) <= 1024 {
+		frame := tinyRPC.Get().(*[1034]byte)
+		n, err := g.frame(b, frame[:])
+		tinyRPC.Put(frame)
+		return n, err
+	}
 	if len(b) <= 4096 {
 		frame := smallRPC.Get().(*[4106]byte)
 		defer smallRPC.Put(frame)
@@ -47,6 +53,7 @@ func (g rpcWriter) Write(b []byte) (int, error) {
 	return g.frame(b, frame[:])
 }
 
+var tinyRPC = sync.Pool{New: func() any { return new([1034]byte) }}
 var smallRPC = sync.Pool{New: func() any { return new([4106]byte) }}
 var recordRPC = sync.Pool{New: func() any { return new([recordBytes + 10]byte) }}
 
@@ -64,8 +71,10 @@ func (g rpcWriter) frame(b, frame []byte) (int, error) {
 }
 
 type rpcReader struct {
-	r    io.Reader
-	left int
+	r      io.Reader
+	left   int
+	header [6]byte
+	varint [3]byte
 }
 
 func (g *rpcReader) Read(b []byte) (int, error) {
@@ -73,7 +82,7 @@ func (g *rpcReader) Read(b []byte) (int, error) {
 		return 0, nil
 	}
 	if g.left == 0 {
-		var h [6]byte
+		h := &g.header
 		if _, e := io.ReadFull(g.r, h[:]); e != nil {
 			return 0, e
 		}
@@ -81,7 +90,7 @@ func (g *rpcReader) Read(b []byte) (int, error) {
 		if h[0] != 0 || h[5] != 10 || length < 3 || length > rpcLimit+4 {
 			return 0, errors.New("bad RPC header")
 		}
-		var v [3]byte
+		v := &g.varint
 		for i := range v {
 			if _, e := io.ReadFull(g.r, v[i:i+1]); e != nil {
 				return 0, io.ErrUnexpectedEOF

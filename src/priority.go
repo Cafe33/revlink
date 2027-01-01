@@ -5,6 +5,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -16,6 +17,23 @@ var urgent atomic.Int64
 // Bulk writers join the FIFO of a buffered channel under contention. Each
 // turn grants one write. Never let a stalled peer hold up the whole process.
 var bulkSlots = make(chan struct{}, max(4, min(32, runtime.GOMAXPROCS(0)*2)))
+var busyThreshold atomic.Int64
+
+func thresholdForCPU(cpu int) int64 { return int64(max(4, min(cap(bulkSlots), cpu*2))) }
+func bulkBusyThreshold() int64 {
+	if n := busyThreshold.Load(); n > 0 {
+		return n
+	}
+	return int64(cap(bulkSlots))
+}
+
+// A timeout is needed only for a contended bulk writer; reuse stopped timers
+// under Go's synchronous timer-channel semantics to avoid allocation churn.
+var bulkTimers = sync.Pool{New: func() any {
+	t := time.NewTimer(time.Hour)
+	t.Stop()
+	return t
+}}
 
 func bulkTurn(slots chan struct{}) bool {
 	select {
@@ -23,12 +41,18 @@ func bulkTurn(slots chan struct{}) bool {
 		return true
 	default:
 	}
-	timer := time.NewTimer(500 * time.Microsecond)
-	defer timer.Stop()
+	timer := bulkTimers.Get().(*time.Timer)
+	timer.Reset(500 * time.Microsecond)
 	select {
 	case slots <- struct{}{}:
+		// Stop/drain before pooling, including legacy asynchronous timer mode.
+		if !timer.Stop() {
+			<-timer.C
+		}
+		bulkTimers.Put(timer)
 		return true
 	case <-timer.C:
+		bulkTimers.Put(timer)
 		return false
 	}
 }
@@ -52,7 +76,7 @@ func (q *burstQueue) classify(n int, now time.Time) bool {
 	if q.bytes >= 128<<10 {
 		q.turn = true
 		q.bytes = 16385
-		if urgent.Load() > 0 && inFlight.Load() > int64(cap(bulkSlots)) {
+		if urgent.Load() > 0 && inFlight.Load() > bulkBusyThreshold() {
 			runtime.Gosched()
 		}
 	}
@@ -84,11 +108,16 @@ func hostWorkers() int {
 		if _, e := strconv.Atoi(d.Name()); e != nil {
 			continue
 		}
-		if strings.TrimSpace(readText("/proc/"+d.Name()+"/comm")) == "revlink" {
+		if isRevlinkWorker(strings.TrimSpace(readText("/proc/" + d.Name() + "/comm"))) {
 			n++
 		}
 	}
 	return max(1, n)
+}
+
+// Linux comm truncates versioned executable names at 15 bytes.
+func isRevlinkWorker(name string) bool {
+	return name == "revlink" || strings.HasPrefix(name, "revlink-v")
 }
 func shareScratch(limit, ram int64, n int) int64 {
 	if ram <= 0 || n <= 1 {
