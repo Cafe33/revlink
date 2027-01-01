@@ -164,7 +164,7 @@ func (d *linkDialer) fastTCP(ctx context.Context, ips []string, dial dialEdge) (
 		}()
 	}
 	launch()
-	tick := time.NewTicker(250 * time.Millisecond)
+	tick := time.NewTicker(120 * time.Millisecond)
 	defer tick.Stop()
 	var last error
 	for active > 0 {

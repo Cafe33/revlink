@@ -79,9 +79,12 @@ func (m *menuReader) switchProtocol(r record) error {
 	}
 	v := choices[i-1]
 	ports := edgePorts
+	if cloudMode(v.transport()) {
+		p.profile = "CDNQuick"
+	}
 	if v.rev && cloudMode(v.transport()) {
 		for {
-			raw, err := m.read("  CDN origin port (443,8443,2053,2083,2087,2096 / Enter auto / 0 back) > ")
+			raw, err := m.read("  CDN origin port (2083,2096,2087,2053,8443,443 / Enter quick auto / 0 back) > ")
 			if err != nil || raw == "0" {
 				return err
 			}

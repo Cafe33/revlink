@@ -54,3 +54,23 @@ func TestEdgeSlowFallback(t *testing.T) {
 		t.Fatal("loser not cancelled")
 	}
 }
+
+func TestArvanAlternateDNSFastFallback(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	d := linkDialer{edgePort: "2083"}
+	a, b := net.Pipe()
+	defer b.Close()
+	start := time.Now()
+	c, e := d.fastTCP(ctx, []string{"185.143.233.235", "185.143.234.235"}, func(cx context.Context, _, addr string) (net.Conn, error) {
+		if addr == "185.143.233.235:2083" {
+			<-cx.Done()
+			return nil, cx.Err()
+		}
+		return a, nil
+	})
+	if e != nil || c != a || d.edgeStart.Load() != 1 || time.Since(start) > 800*time.Millisecond {
+		t.Fatal(e, c, d.edgeStart.Load(), time.Since(start))
+	}
+	c.Close()
+}
