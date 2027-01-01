@@ -46,7 +46,7 @@ func trial(ctx context.Context, args []string) error {
 		if e = initKeys([]string{"--dir", keys}); e != nil {
 			return e
 		}
-		p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(10 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0, "", 0, false, "", nil, ""}
+		p := pair{IP: ip, Pin: readText(filepath.Join(keys, "pin.txt")), Token: readText(filepath.Join(keys, "token")), Base: base, Until: time.Now().Add(10 * time.Minute).Unix()}
 		fmt.Println("Temporary benchmark only. Private code expires in 10 minutes. Ctrl+C to stop.")
 		showCode(p)
 		if p.cloud() {

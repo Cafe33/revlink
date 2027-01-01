@@ -2,7 +2,10 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
+	"time"
 )
 
 // Only disable gRPC when all supported DNS IPv4 answers are Arvan,
@@ -85,4 +88,45 @@ func arvanPortOrder(ports []int) []int {
 		}
 	}
 	return out
+}
+
+// Arvan reverse WSS: run the actual selected benchmark profile directly on
+// each eligible port in priority order. Once an authenticated measurement
+// has returned useful throughput, stop. Do not scout all six ports and then
+// repeat dead ports. A retest only measures its previously selected port.
+func testArvanReversePorts(ctx context.Context, ports []int, prior *sample, ticks byte, try func(context.Context, int, byte) (sample, error)) (sample, error) {
+	var faults []error
+	for _, port := range arvanPortOrder(ports) {
+		if ctx.Err() != nil {
+			return sample{}, ctx.Err()
+		}
+		if prior != nil && port != prior.Edge {
+			continue
+		}
+		child, cancel := context.WithTimeout(ctx, 30*time.Second)
+		r, err := try(child, port, ticks)
+		expired := child.Err()
+		cancel()
+		if ctx.Err() != nil {
+			return sample{}, ctx.Err()
+		}
+		if err == nil && expired == nil && r.score() > 0 {
+			r.Edge, r.Mode, r.Reverse = port, "cf-ws", true
+			return r, nil
+		}
+		if err == nil {
+			err = expired
+		}
+		if err == nil {
+			err = errors.New("no throughput")
+		}
+		faults = append(faults, fmt.Errorf("%d: %w", port, err))
+		if deniedEdge(err) {
+			break
+		}
+	}
+	if len(faults) == 0 {
+		return sample{}, errors.New("no compatible HTTPS port")
+	}
+	return sample{}, errors.Join(faults...)
 }

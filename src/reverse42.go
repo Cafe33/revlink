@@ -221,11 +221,16 @@ func (p pair) reverseTest(ctx context.Context, mode, name, root string, ticks by
 		Mode:       mode, Edge: edge, Reverse: true, SNI: name,
 		Pin: readText(filepath.Join(keys, "pin.txt")), Session: readText(filepath.Join(keys, "token")),
 	}
-	if e := p.call(s); e != nil {
-		return r, e
-	}
 	if edge > 0 {
-		defer p.call(selection{Mode: "pause"})
+		defer func() {
+			// Independent cleanup: cancellation must not leave a remote test active.
+			clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			_ = p.callCtx(clean, selection{Mode: "pause"})
+		}()
+	}
+	if e := p.callCtx(ctx, s); e != nil {
+		return r, e
 	}
 	return socketMeasureCtx(ctx, sock, mode, ticks)
 }

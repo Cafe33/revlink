@@ -46,7 +46,8 @@ func (p pair) offer(ctx context.Context, handle func(net.Conn)) {
 		}
 	}
 }
-func (p pair) receive(d tls.Dialer) (net.Conn, error) {
+func (p pair) receive(d tls.Dialer) (net.Conn, error) { return p.receiveCtx(context.Background(), d) }
+func (p pair) receiveCtx(ctx context.Context, d tls.Dialer) (net.Conn, error) {
 	ip := "0.0.0.0"
 	if net.ParseIP(p.Iran).IsLoopback() {
 		ip = p.Iran
@@ -56,12 +57,16 @@ func (p pair) receive(d tls.Dialer) (net.Conn, error) {
 		return nil, e
 	}
 	defer l.Close()
+	defer context.AfterFunc(ctx, func() { l.Close() })()
 	if p.Split && publicIran(p.IP) {
-		fw, cleanup := trialFirewall(context.Background())
+		fw, cleanup := trialFirewall(ctx)
 		defer cleanup()
 		defer permitLink(fw, p.IP, p.Base, "control", p.Pin, true)()
 	}
 	deadline := time.Now().Add(14 * time.Second)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
 	l.SetDeadline(deadline)
 	for {
 		raw, e := l.AcceptTCP()
@@ -72,7 +77,7 @@ func (p pair) receive(d tls.Dialer) (net.Conn, error) {
 			raw.Close()
 			continue
 		}
-		c, e := chromeHandshake(context.Background(), raw, d.Config, []string{"h2", "http/1.1"})
+		c, e := chromeHandshake(ctx, raw, d.Config, []string{"h2", "http/1.1"})
 		if e != nil {
 			raw.Close()
 			return nil, fmt.Errorf("callback TLS: %w", e)
