@@ -22,9 +22,9 @@ if [[ -x "$target" && "${1-}" != --update ]] && (( ! legacy_menu_update )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v462-linux-amd64'; sha256='03a00b67da1955f924b3fc5aef457a9551ecad7d0009249cc6d20ac9be4abc91' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v462-linux-arm64'; sha256='baefecb27b6ff6be7428c74eb765e2dd058fd7916a6f83684f13a70e2f31c86e' ;;
-  Linux/armv7l) binary='revlink-v462-linux-armv7'; sha256='f50ccb7385f684f519cc217131141d3633394126172e78b07ce7c433754c558a' ;;
+  Linux/x86_64) binary='revlink-v462-linux-amd64'; sha256='86eaf35dae91df9abb256a024de0006fee52716b7956b6042c2ae71baf33ec8c' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v462-linux-arm64'; sha256='e4e9148bacee4e80049f092bc2a5b22c6d4d7a80027d1b046a0750f1405a2355' ;;
+  Linux/armv7l) binary='revlink-v462-linux-armv7'; sha256='31e3ea6c0bda251c5d975cb93cc248c710a01176d908ee9e53e203ed8c408293' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -44,7 +44,7 @@ command -v ip >/dev/null || echo 'GRE needs iproute2.'
 command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 actual=$("$staged" version)
-[[ "$actual" == 'RevLink v4.6.2' ]] || { echo "Version mismatch" >&2; exit 1; }
+[[ "$actual" == 'RevLink v4.6.2-exp4' ]] || { echo "Version mismatch" >&2; exit 1; }
 command -v flock >/dev/null || { echo 'Install util-linux for flock' >&2; exit 1; }
 exec 9>"$directory/.upgrade.lock"
 flock -n 9 || { echo 'Another upgrade is running' >&2; exit 1; }
@@ -146,9 +146,23 @@ if [[ -d /run/systemd/system && ${REVLINK_RECOVER:-1} == 1 ]]; then
 fi
 exec 9>&-
 echo "Managed services refreshed: ${#touched[@]}"
+if [[ -d /run/systemd/system ]]; then
+  while read -r shared rest; do
+    [[ "$shared" =~ ^revlink-cf-[0-9]+\.service$ ]] || continue
+    pid=$(systemctl show -p MainPID --value "$shared") || continue
+    [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
+    if [[ ! /proc/$pid/exe -ef "$target" ]]; then
+      running_version=$(/proc/"$pid"/exe version 2>/dev/null || true)
+      if [[ "$running_version" != 'RevLink v4.6.2-exp4' ]]; then
+        echo "Shared CDN origin $shared still runs an older executable; plan a maintenance restart for its dependent tunnels." >&2
+      fi
+    fi
+  done < <(systemctl list-units --type=service --state=running --no-legend --no-pager --plain 'revlink-cf-*.service')
+fi
 
 
-printf '\nInstalled RevLink v4.6.2 for %s.\n' "$(uname -m)"
+
+printf '\nInstalled RevLink v4.6.2-exp4 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi
