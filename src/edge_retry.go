@@ -24,6 +24,14 @@ type edgeStatus struct {
 func (e *edgeStatus) Error() string { return e.detail }
 func edgeResponse(r *http.Response, path, protocol string) error {
 	text := fmt.Sprintf("%s %s HTTP %d%s", protocol, path, r.StatusCode, rayID(r))
+	if r.StatusCode == 404 {
+		switch r.Header.Get("X-Revlink-Error") {
+		case "route-not-registered":
+			text += " / origin reached: route not registered; check shared origin and paired service"
+		case "invalid-route-selector":
+			text += " / origin reached: invalid or conflicting route selector"
+		}
+	}
 	if protocol == "gRPC" && r.StatusCode == 400 && r.Header.Get("X-Revlink-Error") == "origin-http2-required" {
 		text += " / CDN reached origin without HTTP/2; check HTTP/2 to origin and bidirectional gRPC streaming"
 	} else if protocol == "gRPC" && r.StatusCode == 200 {
@@ -99,13 +107,10 @@ func tryEdges(ctx context.Context, ips []string, first int, run edgeTry) (net.Co
 		return nil, e
 	}
 	end := time.Now().Add(18 * time.Second)
-	if deadline, ok := ctx.Deadline(); ok && deadline.Before(end) {
-		end = deadline
-	}
 	seen := map[string]bool{}
 	var last error = context.DeadlineExceeded
 	// First attempt may use an existing HTTP/2 connection or a faster TCP runner-up.
-	for i := -1; i < len(ips); i++ {
+	for i := -1; i < len(ips) && len(seen) < 3; i++ {
 		ip := ips[(first+max(0, i))%len(ips)]
 		if seen[ip] {
 			continue

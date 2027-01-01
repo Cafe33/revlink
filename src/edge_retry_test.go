@@ -46,7 +46,7 @@ func TestTransientEdge(t *testing.T) {
 	}
 	n := 0
 	_, e := tryEdges(context.Background(), ips, 0, func(context.Context, string) (net.Conn, error) { n++; return nil, io.EOF })
-	if n != len(ips) || e == nil {
+	if n != 3 || e == nil {
 		t.Fatal(n, e)
 	}
 }
