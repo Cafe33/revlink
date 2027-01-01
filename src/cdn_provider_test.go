@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -52,5 +54,65 @@ func TestArvanPortsPreserveReservationsAndBenchmark(t *testing.T) {
 	})
 	if err != nil || best.Edge != 2083 || !reflect.DeepEqual(tested, ports) {
 		t.Fatal(best, err, tested)
+	}
+}
+
+func TestArvanReverseFirstMeasuredPort(t *testing.T) {
+	var seen []int
+	s, e := testArvanReversePorts(context.Background(), edgePorts, nil, screenTick, func(ctx context.Context, p int, tick byte) (sample, error) {
+		seen = append(seen, p)
+		if _, ok := ctx.Deadline(); !ok || tick != screenTick {
+			t.Fatal("deadline or incorrect profile")
+		}
+		return sample{Down: 20, Up: 15}, nil
+	})
+	if e != nil || s.Edge != 2096 || !reflect.DeepEqual(seen, []int{2096}) {
+		t.Fatal(s, e, seen)
+	}
+}
+func TestArvanReverseFallbackAndRetest(t *testing.T) {
+	var seen []int
+	try := func(ctx context.Context, p int, tick byte) (sample, error) {
+		seen = append(seen, p)
+		if p == 2096 {
+			return sample{}, context.DeadlineExceeded
+		}
+		return sample{Down: 20, Up: 15}, nil
+	}
+	s, e := testArvanReversePorts(context.Background(), []int{443, 2083, 2096}, nil, 20, try)
+	if e != nil || s.Edge != 2083 || !reflect.DeepEqual(seen, []int{2096, 2083}) {
+		t.Fatal(s, e, seen)
+	}
+	seen = nil
+	s, e = testArvanReversePorts(context.Background(), edgePorts, &s, 72, try)
+	if e != nil || s.Edge != 2083 || !reflect.DeepEqual(seen, []int{2083}) {
+		t.Fatal(s, e, seen)
+	}
+}
+func TestArvanReverseCanceledAndDenied(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	count := 0
+	_, e := testArvanReversePorts(ctx, edgePorts, nil, 20, func(ctx context.Context, p int, tick byte) (sample, error) {
+		count++
+		cancel()
+		return sample{}, ctx.Err()
+	})
+	if count != 1 || !errors.Is(e, context.Canceled) {
+		t.Fatal(count, e)
+	}
+	count = 0
+	_, e = testArvanReversePorts(context.Background(), edgePorts, nil, 20, func(ctx context.Context, p int, tick byte) (sample, error) {
+		count++
+		return sample{}, &edgeStatus{code: 403, detail: "denied"}
+	})
+	if count != 1 || !deniedEdge(e) {
+		t.Fatal(count, e)
+	}
+}
+func TestRPCAlreadyCanceled(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if e := (pair{}).callCtx(ctx, selection{Mode: "pause"}); !errors.Is(e, context.Canceled) {
+		t.Fatal(e)
 	}
 }

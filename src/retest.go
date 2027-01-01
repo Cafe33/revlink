@@ -20,6 +20,8 @@ type savedRoute struct {
 	Code, Secret, Domain string
 	Callback             bool
 	ViaCF                bool
+	CDNControlHost       string `json:",omitempty"`
+	CDNControlPort       int    `json:",omitempty"`
 }
 
 func (p pair) saveRoute(root string, s *selection) error {
@@ -43,7 +45,7 @@ func (p pair) saveRoute(root string, s *selection) error {
 			return err
 		}
 	}
-	return persist(filepath.Join(root, "retest.json"), savedRoute{p.encode(), p.renew, p.domainName, p.back, p.viaCF})
+	return persist(filepath.Join(root, "retest.json"), savedRoute{Code: p.encode(), Secret: p.renew, Domain: p.domainName, Callback: p.back, ViaCF: p.viaCF, CDNControlHost: p.cdnControl.Host, CDNControlPort: p.cdnControl.Port})
 }
 func storedRoute(root string) (pair, error) {
 	var v savedRoute
@@ -65,6 +67,10 @@ func storedRoute(root string) (pair, error) {
 	p.domainName = v.Domain
 	p.back = v.Callback
 	p.viaCF = v.ViaCF
+	p.cdnControl = controlEndpoint{v.CDNControlHost, v.CDNControlPort}
+	if p.cdnControl.Port != 0 && !p.validControlEndpoint(p.cdnControl) {
+		return pair{}, errors.New("invalid saved CDN control route")
+	}
 	if p.viaCF && !p.validFallback() {
 		return pair{}, errors.New("invalid saved backup")
 	}

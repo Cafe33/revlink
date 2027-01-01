@@ -176,7 +176,7 @@ func (m *menuReader) createBackup(cf bool, iran, name, iranCF, kh string, origin
 	if e = initKeys([]string{"--dir", keys}); e != nil {
 		return e
 	}
-	p := pair{ip, "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), base, time.Now().Add(30 * time.Minute).Unix(), "", false, false, false, 0, "", "", "", false, 0, "", 0, false, "", nil, ""}
+	p := pair{IP: ip, Pin: readText(filepath.Join(keys, "pin.txt")), Token: readText(filepath.Join(keys, "token")), Base: base, Until: time.Now().Add(30 * time.Minute).Unix()}
 	if iran != "" {
 		if ip == iran {
 			return errors.New("Iran and Kharej must differ")
@@ -188,6 +188,7 @@ func (m *menuReader) createBackup(cf bool, iran, name, iranCF, kh string, origin
 		}
 		p.Split = true
 		p.Compact = true
+		p.CDNPair = p.IranCF != ""
 		if kh != "" {
 			p.FallbackHost = kh
 			for _, port := range edgePorts {

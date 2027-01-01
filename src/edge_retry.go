@@ -162,13 +162,9 @@ type fallbackEdge struct {
 }
 
 func (d *linkDialer) edgeDial(ctx context.Context, addr string) (net.Conn, error) {
-	ips := d.pick.IPs
-	if len(ips) == 0 {
-		list, e := liveEdges(ctx, d.edgeHost)
-		if e != nil {
-			return nil, e
-		}
-		ips = prioritize(list, d.preferred)
+	ips, e := d.edgeCandidates(ctx)
+	if e != nil {
+		return nil, e
 	}
 	if len(ips) == 0 {
 		return nil, errors.New("no edge candidates")

@@ -153,18 +153,20 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 		return s, e
 	}
 	if cloudMode(v.m) && v.rev {
-		if v.m == "cf-ws" && isArvanHostname(ctx, iranHost) {
-			ports = arvanPortOrder(ports)
-		}
-		return testCloudPortsOn(ports, v.m, prior, true, p.ticks(20), func(port int, ticks byte) (sample, error) {
-			if ctx.Err() != nil {
-				return sample{}, ctx.Err()
+		arvanWSS := v.m == "cf-ws" && isArvanHostname(ctx, iranHost)
+		attempt := func(cx context.Context, port int, ticks byte) (sample, error) {
+			if cx.Err() != nil {
+				return sample{}, cx.Err()
 			}
-			r, e := p.reverseTest(ctx, v.m, iranHost, root, ticks, port)
+			r, e := p.reverseTest(cx, v.m, iranHost, root, ticks, port)
 			r.Name = iranHost
 			r.cdn2 = second
 			return r, e
-		})
+		}
+		if arvanWSS {
+			return testArvanReversePorts(ctx, ports, prior, p.ticks(20), attempt)
+		}
+		return testCloudPortsOn(ports, v.m, prior, true, p.ticks(20), func(port int, ticks byte) (sample, error) { return attempt(ctx, port, ticks) })
 	}
 	if cloudMode(v.m) {
 		if _, err := liveEdges(ctx, domainName); err != nil {
@@ -518,7 +520,11 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 	old := log.Writer()
 	log.SetOutput(io.Discard)
 	defer log.SetOutput(old)
-	defer p.call(selection{Mode: "pause"})
+	defer func() {
+		clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = p.callCtx(clean, selection{Mode: "pause"})
+	}()
 	if p.light {
 		fmt.Println("Light check: capped at ~2 Mbps payload. Not capacity.")
 	} else if p.profile == "Guard" {
@@ -543,7 +549,9 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 		})
 	})
 	rows, notes := liveRanking(todo, test, p.light, p.profile == "Quick")
-	p.call(selection{Mode: "pause"})
+	clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	_ = p.callCtx(clean, selection{Mode: "pause"})
+	cancel()
 	if len(rows) == 0 {
 		if len(notes) == 0 {
 			fmt.Println("  All tested routes responded.")

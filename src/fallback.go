@@ -63,6 +63,9 @@ func networkFailure(e error) bool {
 	return errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) || errors.Is(e, syscall.ECONNRESET) || errors.Is(e, syscall.EPIPE) || errors.Is(e, context.DeadlineExceeded) || errors.As(e, &op) && (op.Op == "dial" || op.Timeout())
 }
 func (p *pair) begin() error {
+	if p.CDNPair {
+		return p.beginCDNCapable(func(ctx context.Context, q pair) error { return q.callCtx(ctx, selection{Mode: "pause"}) })
+	}
 	return p.beginWith(func(q pair) error { return q.call(selection{Mode: "pause"}) })
 }
 func (p *pair) beginWith(call func(pair) error) error {

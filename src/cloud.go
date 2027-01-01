@@ -28,6 +28,9 @@ import (
 func cloudMode(m string) bool { return m == "cf-ws" || m == "cf-grpc" }
 func (p pair) cloud() bool    { return net.ParseIP(p.IP) == nil }
 func (p pair) reserved(port int) bool {
+	if p.cdnControl.Port != 0 && p.cdnControl.Port == port {
+		return true
+	}
 	if p.cloud() {
 		return port == p.Base
 	}
@@ -380,10 +383,11 @@ func serveOrigin(ctx context.Context, p pair, root, host string) error {
 		return e
 	}
 }
-func (p pair) controlDial() (net.Conn, error) {
+func (p pair) controlDial() (net.Conn, error) { return p.controlDialCtx(context.Background()) }
+func (p pair) controlDialCtx(parent context.Context) (net.Conn, error) {
 	base := clientTLS(p.Pin, "")
 	if !p.cloud() {
-		ctx, cancel := context.WithTimeout(context.Background(), 6*time.Second)
+		ctx, cancel := context.WithTimeout(parent, 6*time.Second)
 		defer cancel()
 		return chromeDial(ctx, base.Config, base.NetDialer, "tcp4", p.addr("control"), []string{"h2", "http/1.1"})
 	}
@@ -392,7 +396,7 @@ func (p pair) controlDial() (net.Conn, error) {
 		if (m == "cf-grpc" && p.Base != 443) || !allowedEdge(m, strconv.Itoa(p.Base)) {
 			continue
 		}
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(parent)
 		d, e := newLinkDialer(ctx, m, p.addr(m), base, nil)
 		if e == nil {
 			d.pairing = true
@@ -430,13 +434,9 @@ func (d *linkDialer) webDial(ctx context.Context, n, a string) (net.Conn, error)
 	if d.edgeConnect != nil {
 		return d.edgeConnect(ctx, n, a)
 	}
-	ips := d.pick.IPs
-	if len(ips) == 0 {
-		list, e := liveEdges(ctx, d.edgeHost)
-		if e != nil {
-			return nil, e
-		}
-		ips = prioritize(list, d.preferred)
+	ips, e := d.edgeCandidates(ctx)
+	if e != nil {
+		return nil, e
 	}
 	c, e := d.fastTCP(ctx, ips, d.tcp.NetDialer.DialContext)
 	if e == nil {

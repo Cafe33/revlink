@@ -42,6 +42,8 @@ type pair struct {
 	profile             string
 	tested              *[]routeStat
 	IranCDN2            string `json:",omitempty"`
+	CDNPair             bool   `json:",omitempty"`
+	cdnControl          controlEndpoint
 }
 type activeKey struct{}
 type selection struct {
@@ -58,7 +60,9 @@ type selection struct {
 	Ports          []int
 	Edge           int
 	Group          []selection
-	Compact        bool `json:",omitempty"`
+	Compact        bool   `json:",omitempty"`
+	CDNControlHost string `json:",omitempty"`
+	CDNControlPort int    `json:",omitempty"`
 }
 type request struct {
 	Key    string
@@ -109,6 +113,9 @@ func parseCode(s string, saved bool) (pair, error) {
 			return p, errors.New("invalid second Iran CDN hostname")
 		}
 	}
+	if p.CDNPair && (!p.Split || p.IranCF == "" || p.Iran == "") {
+		return p, errors.New("invalid CDN pairing capability")
+	}
 	if p.IranCF != "" {
 		n, err := domain(p.IranCF)
 		if err != nil || n != p.IranCF || !p.Split {
@@ -145,6 +152,13 @@ func (p pair) addr(m string) string {
 }
 func (p pair) call(s selection) error { return p.rpc(s, nil) }
 func (p pair) rpc(s selection, reply *response) error {
+	return p.rpcCtx(context.Background(), s, reply)
+}
+func (p pair) callCtx(ctx context.Context, s selection) error { return p.rpcCtx(ctx, s, nil) }
+func (p pair) rpcCtx(ctx context.Context, s selection, reply *response) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	if p.ctrl > 0 {
 		s.DataBase = p.Base
 		p.Base = p.ctrl
@@ -154,23 +168,30 @@ func (p pair) rpc(s selection, reply *response) error {
 	}
 	var c net.Conn
 	var e error
-	if p.viaCF {
+	if p.cdnControl.Port > 0 {
+		c, e = p.receiveCDNCtx(ctx, p.cdnControl)
+	} else if p.viaCF {
 		edge := pair{IP: p.FallbackHost, Base: p.FallbackPort, Pin: p.Pin}
-		c, e = edge.controlDial()
+		c, e = edge.controlDialCtx(ctx)
 	} else if p.back {
-		c, e = p.receive(clientTLS(p.Pin, ""))
+		c, e = p.receiveCtx(ctx, clientTLS(p.Pin, ""))
 	} else {
-		c, e = p.controlDial()
+		c, e = p.controlDialCtx(ctx)
 	}
 	if e != nil {
 		return e
 	}
 	defer c.Close()
+	defer context.AfterFunc(ctx, func() { c.Close() })()
 	wait := 16 * time.Second
 	if s.Edge != 0 || len(s.Group) > 0 || s.Mode == "pause" {
 		wait = 45 * time.Second
 	}
-	c.SetDeadline(time.Now().Add(wait))
+	deadline := time.Now().Add(wait)
+	if end, ok := ctx.Deadline(); ok && end.Before(deadline) {
+		deadline = end
+	}
+	c.SetDeadline(deadline)
 	if e = json.NewEncoder(c).Encode(request{p.Token, s}); e != nil {
 		return e
 	}
@@ -416,6 +437,7 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 	type incoming struct {
 		c   net.Conn
 		cmd selection
+		cdn controlEndpoint
 	}
 	inputs := make(chan incoming)
 	slots := make(chan struct{}, 12)
@@ -435,11 +457,14 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			c.Close()
 			return
 		}
+		if cb, ok := raw.(*cdnCallbackConn); ok {
+			cb.authenticated.Store(true)
+		}
 		if edge, ok := raw.(*namedEdge); ok {
 			req.Select.SNI = edge.name
 		}
 		select {
-		case inputs <- incoming{c, req.Select}:
+		case inputs <- incoming{c, req.Select, callbackEndpoint(raw)}:
 		case <-handshake.Done():
 			c.Close()
 		}
@@ -472,6 +497,18 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 		if p.Iran != "" && !p.cloud() && (maint == nil || maint.config.Callback) {
 			pending.Add(1)
 			go func() { defer pending.Done(); p.offer(callbackCtx, handle) }()
+		}
+		endpoints := p.controlEndpoints()
+		if maint != nil {
+			ep := controlEndpoint{maint.config.CDNControlHost, maint.config.CDNControlPort}
+			endpoints = nil
+			if p.validControlEndpoint(ep) {
+				endpoints = []controlEndpoint{ep}
+			}
+		}
+		if len(endpoints) > 0 {
+			pending.Add(1)
+			go func() { defer pending.Done(); p.offerCDN(callbackCtx, endpoints, maint != nil, handle) }()
 		}
 		for {
 			raw, e := l.Accept()
@@ -528,12 +565,21 @@ func servePair(ctx context.Context, p pair, root, host string) error {
 			continue
 		}
 		s.Peer, _, _ = net.SplitHostPort(in.c.RemoteAddr().String())
+		// Only a locally-created outbound callback, after token authentication,
+		// represents the configured Iran endpoint through its CDN.
+		s.CDNControlHost, s.CDNControlPort = "", 0
+		if p.validControlEndpoint(in.cdn) {
+			s.Peer = p.Iran
+			s.CDNControlHost, s.CDNControlPort = in.cdn.Host, in.cdn.Port
+		} else if maint != nil {
+			s.CDNControlHost, s.CDNControlPort = maint.config.CDNControlHost, maint.config.CDNControlPort
+		}
 		if p.Iran != "" && s.Peer != p.Iran {
 			json.NewEncoder(in.c).Encode(response{Error: "Iran source does not match pairing IPv4"})
 			in.c.Close()
 			continue
 		}
-		if a, ok := in.c.LocalAddr().(*net.TCPAddr); ok && a.Port == p.Base {
+		if a, ok := in.c.LocalAddr().(*net.TCPAddr); ok && a.Port == p.Base && (maint == nil || maint.config.CDNControlPort == 0) {
 			stopOffer()
 		}
 		if p.cloud() && s.Mode != "pause" && (!allowedEdge(s.Mode, strconv.Itoa(p.Base)) || s.Reverse) {

@@ -37,7 +37,7 @@ func TestProxiedRoutes(t *testing.T) {
 			if e := initKeys([]string{"--dir", keys}); e != nil {
 				t.Fatal(e)
 			}
-			p := pair{"example.com", "", readText(filepath.Join(keys, "pin.txt")), readText(filepath.Join(keys, "token")), 443, time.Now().Unix() + 80, "", false, false, false, 0, "", "", "", false, 0, "", 0, false, "", nil, ""}
+			p := pair{IP: "example.com", GRE: "", Pin: readText(filepath.Join(keys, "pin.txt")), Token: readText(filepath.Join(keys, "token")), Base: 443, Until: time.Now().Unix() + 80}
 			if mode == "cf-ws" {
 				p.Base = 8443
 			}
