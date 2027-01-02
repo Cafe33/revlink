@@ -22,9 +22,9 @@ if [[ -x "$target" && "${1-}" != --update ]] && (( ! legacy_menu_update )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v462-linux-amd64'; sha256='5132e4ea96c0131377d4b7c28d190fdad8680b1e070286eaa6bee02f9148ad68' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v462-linux-arm64'; sha256='0b3cea5bd8731029ecb8750f7d5f453de82387b16f7058e44740bbd299f951c6' ;;
-  Linux/armv7l) binary='revlink-v462-linux-armv7'; sha256='5496a7cee93266d070efd463ba0f90a7af48ea4e2d09aeaa8a797c363051fc43' ;;
+  Linux/x86_64) binary='revlink-v462-linux-amd64'; sha256='f146e07e94c0170c4eff710621f469c7cb173326355c409193c3eeb4a7067c86' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v462-linux-arm64'; sha256='4582205b20a635778f015fe1a07556bcd35a62ba079ed00211f8f009842a7e2e' ;;
+  Linux/armv7l) binary='revlink-v462-linux-armv7'; sha256='dff09236730605a97bb25ffa4c1d51953bc113be3cf398a0e2cc5c1e3509abad' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
@@ -44,7 +44,7 @@ command -v ip >/dev/null || echo 'GRE needs iproute2.'
 command -v ping >/dev/null || echo 'ICMP diagnostics need ping.'
 chmod 755 "$staged"
 actual=$("$staged" version)
-[[ "$actual" == 'RevLink v4.6.4' ]] || { echo "Version mismatch" >&2; exit 1; }
+[[ "$actual" == 'RevLink v4.6.5' ]] || { echo "Version mismatch" >&2; exit 1; }
 command -v flock >/dev/null || { echo 'Install util-linux for flock' >&2; exit 1; }
 exec 9>"$directory/.upgrade.lock"
 flock -n 9 || { echo 'Another upgrade is running' >&2; exit 1; }
@@ -153,7 +153,7 @@ if [[ -d /run/systemd/system ]]; then
     [[ "$pid" =~ ^[1-9][0-9]*$ ]] || continue
     if [[ ! /proc/$pid/exe -ef "$target" ]]; then
       running_version=$(/proc/"$pid"/exe version 2>/dev/null || true)
-      if [[ "$running_version" != 'RevLink v4.6.4' ]]; then
+      if [[ "$running_version" != 'RevLink v4.6.5' ]]; then
         echo "Shared CDN origin $shared still runs an older executable; plan a maintenance restart for its dependent tunnels." >&2
       fi
     fi
@@ -162,7 +162,7 @@ fi
 
 
 
-printf '\nInstalled RevLink v4.6.4 for %s.\n' "$(uname -m)"
+printf '\nInstalled RevLink v4.6.5 for %s.\n' "$(uname -m)"
 if [[ -d /run/systemd/system ]]; then
   exec "$directory/revlink" menu
 fi

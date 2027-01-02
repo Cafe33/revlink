@@ -95,8 +95,23 @@ func arvanPortOrder(ports []int) []int {
 // has returned useful throughput, stop. Do not scout all six ports and then
 // repeat dead ports. A retest only measures its previously selected port.
 func testArvanReversePorts(ctx context.Context, ports []int, prior *sample, ticks byte, try func(context.Context, int, byte) (sample, error)) (sample, error) {
+	return firstWorkingCDNPort(ctx, ports, 0, "cf-ws", true, prior, ticks, try)
+}
+
+func firstWorkingCDNPort(ctx context.Context, ports []int, preferred int, mode string, reverse bool, prior *sample, ticks byte, try func(context.Context, int, byte) (sample, error)) (sample, error) {
 	var faults []error
-	for _, port := range arvanPortOrder(ports) {
+	ordered := arvanPortOrder(ports)
+	for i, port := range ordered {
+		if preferred != 0 && port == preferred {
+			copy(ordered[1:i+1], ordered[:i])
+			ordered[0] = preferred
+			break
+		}
+	}
+	for _, port := range ordered {
+		if !reverse && mode == "cf-grpc" && port != 443 {
+			continue
+		}
 		if ctx.Err() != nil {
 			return sample{}, ctx.Err()
 		}
@@ -111,7 +126,7 @@ func testArvanReversePorts(ctx context.Context, ports []int, prior *sample, tick
 			return sample{}, ctx.Err()
 		}
 		if err == nil && expired == nil && r.score() > 0 {
-			r.Edge, r.Mode, r.Reverse = port, "cf-ws", true
+			r.Edge, r.Mode, r.Reverse = port, mode, reverse
 			return r, nil
 		}
 		if err == nil {
@@ -129,4 +144,49 @@ func testArvanReversePorts(ctx context.Context, ports []int, prior *sample, tick
 		return sample{}, errors.New("no compatible HTTPS port")
 	}
 	return sample{}, errors.Join(faults...)
+}
+
+// In CDN-only quick selection, gRPC is eligible only if Cloudflare is
+// positively identified. DNS failure or mixed answers must not cause an
+// Arvan gRPC benchmark. WSS remains available for unknown providers.
+func isCloudflareHostname(ctx context.Context, host string) bool {
+	if host == "" {
+		return false
+	}
+	ips, err := liveEdges(ctx, host)
+	if err != nil || len(ips) == 0 {
+		return false
+	}
+	for _, ip := range ips {
+		if !edgeAddr(net.JoinHostPort(ip, "443")) {
+			return false
+		}
+	}
+	return true
+}
+
+func (p pair) fastCDNPlan(todo []probe, domainName string, isCF func(string) bool) []probe {
+	var first, ws, grpc []probe
+	checked := map[string]bool{}
+	known := map[string]bool{}
+	for _, v := range todo {
+		host := p.cdnHost(v, domainName)
+		switch v.transport() {
+		case "cf-ws":
+			if p.cdnControl.Host != "" && v.rev && host == p.cdnControl.Host {
+				first = append(first, v)
+			} else {
+				ws = append(ws, v)
+			}
+		case "cf-grpc":
+			if !checked[host] {
+				known[host] = isCF(host)
+				checked[host] = true
+			}
+			if known[host] {
+				grpc = append(grpc, v)
+			}
+		}
+	}
+	return append(append(first, ws...), grpc...)
 }

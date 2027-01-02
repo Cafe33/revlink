@@ -44,6 +44,7 @@ type pair struct {
 	IranCDN2            string `json:",omitempty"`
 	CDNPair             bool   `json:",omitempty"`
 	cdnControl          controlEndpoint
+	cdnFast             bool
 }
 type activeKey struct{}
 type selection struct {

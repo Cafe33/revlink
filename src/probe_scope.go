@@ -25,7 +25,7 @@ func (scope probeScope) label() string {
 	case probeDirect:
 		return "Direct only (non-CDN)"
 	case probeCDN:
-		return "CDN only (all configured CDN routes)"
+		return "CDN only (first working route)"
 	}
 	return "Unknown"
 }
