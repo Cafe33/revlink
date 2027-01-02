@@ -153,7 +153,7 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 		return s, e
 	}
 	if cloudMode(v.m) && v.rev {
-		arvanWSS := v.m == "cf-ws" && isArvanHostname(ctx, iranHost)
+		arvanWSS := !p.cdnFast && v.m == "cf-ws" && isArvanHostname(ctx, iranHost)
 		attempt := func(cx context.Context, port int, ticks byte) (sample, error) {
 			if cx.Err() != nil {
 				return sample{}, cx.Err()
@@ -162,6 +162,13 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 			r.Name = iranHost
 			r.cdn2 = second
 			return r, e
+		}
+		if p.cdnFast {
+			preferred := 0
+			if p.cdnControl.Host == iranHost {
+				preferred = p.cdnControl.Port
+			}
+			return firstWorkingCDNPort(ctx, ports, preferred, v.m, true, prior, p.ticks(20), attempt)
 		}
 		if arvanWSS {
 			return testArvanReversePorts(ctx, ports, prior, p.ticks(20), attempt)
@@ -176,28 +183,38 @@ func (p pair) candidateCtx(ctx context.Context, v probe, domainName, root string
 		if err != nil {
 			return sample{}, err
 		}
-		arvanWSS := v.m == "cf-ws" && isArvanHostname(ctx, domainName)
+		arvanWSS := !p.cdnFast && v.m == "cf-ws" && isArvanHostname(ctx, domainName)
 		if arvanWSS {
 			ports = arvanPortOrder(ports)
 		}
-		return testCloudPortsOn(ports, v.m, prior, false, p.ticks(20), func(port int, ticks byte) (sample, error) {
-			if ctx.Err() != nil {
-				return sample{}, ctx.Err()
+		attempt := func(cx context.Context, port int, ticks byte) (sample, error) {
+			if cx.Err() != nil {
+				return sample{}, cx.Err()
 			}
-			if !arvanWSS {
+			if !arvanWSS && !p.cdnFast {
 				if tty {
 					fmt.Printf("\r  %s / testing origin %d   ", label(v.m), port)
 				} else {
 					fmt.Printf("[%d] ", port)
 				}
 			}
-			if err := p.call(selection{Mode: v.m, SNI: domainName, Edge: port}); err != nil {
+			if err := p.callCtx(cx, selection{Mode: v.m, SNI: domainName, Edge: port}); err != nil {
 				return sample{}, err
 			}
-			defer p.call(selection{Mode: "pause"})
-			r, err := measure(ctx, v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, ticks)
+			defer func() {
+				clean, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				_ = p.callCtx(clean, selection{Mode: "pause"})
+			}()
+			r, err := measure(cx, v.m, net.JoinHostPort(domainName, strconv.Itoa(port)), domainName, p.Pin, key, ticks)
 			r.Name = domainName
 			return r, err
+		}
+		if p.cdnFast {
+			return firstWorkingCDNPort(ctx, ports, 0, v.m, false, prior, p.ticks(20), attempt)
+		}
+		return testCloudPortsOn(ports, v.m, prior, false, p.ticks(20), func(port int, ticks byte) (sample, error) {
+			return attempt(ctx, port, ticks)
 		})
 	}
 	if v.m != "reality" {
@@ -502,9 +519,21 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 		fmt.Println("  Busy host / 200 ms single streams only. Full overrides protection.")
 	}
 	fmt.Println("  Test scope: " + scope.label())
-	todo, _ := p.filterArvan(scope.filter(p.probes(domainName)), domainName, func(host string) bool {
-		return isArvanHostname(context.Background(), host)
-	})
+	todo := scope.filter(p.probes(domainName))
+	p.cdnFast = scope == probeCDN
+	if p.cdnFast {
+		todo = p.fastCDNPlan(todo, domainName, func(host string) bool {
+			return isCloudflareHostname(context.Background(), host)
+		})
+		// A short bidirectional payload measurement, no full ranking or retest.
+		if !p.light && p.profile != "Guard" {
+			p.profile = "Quick"
+		}
+	} else {
+		todo, _ = p.filterArvan(todo, domainName, func(host string) bool {
+			return isArvanHostname(context.Background(), host)
+		})
+	}
 	if len(todo) == 0 {
 		return sample{}, false, errors.New("no available routes in selected category")
 	}
@@ -525,6 +554,40 @@ func (orig *pair) ranking(m *menuReader, domainName string, scope probeScope) (s
 		defer cancel()
 		_ = p.callCtx(clean, selection{Mode: "pause"})
 	}()
+	if p.cdnFast {
+		fmt.Println("  CDN / first working authenticated route")
+		r, ok, err := firstSuccessfulCDN(todo, func(i int, v probe) (sample, error) {
+			if tty {
+				header("CDN / first working route")
+				phase := []probe{}
+				for _, item := range todo {
+					if item.transport() == v.transport() {
+						phase = append(phase, item)
+					}
+				}
+				step := 1
+				for j, item := range phase {
+					if item == v {
+						step = j + 1
+						break
+					}
+				}
+				fmt.Print(liveTable(phase, map[probe]sample{}, v, step, len(phase), direction(v.rev)+" / "+label(v.m)))
+				fmt.Println("  [s] Skip current    [q] Cancel")
+			} else {
+				fmt.Printf("  %d/%d  %s / %s\n", i+1, len(todo), direction(v.rev), label(v.m))
+			}
+			return controlled(func(ctx context.Context) (sample, error) {
+				return p.candidateCtx(ctx, v, domainName, root, nil, edgePorts)
+			})
+		})
+		if err != nil || !ok {
+			return sample{}, false, err
+		}
+		orig.remember(r)
+		fmt.Printf("  Selected %s / RTT %.1f ms / DOWN %.1f UP %.1f Mbps\n", pretty(r), r.RTT, r.Down, r.Up)
+		return r, true, nil
+	}
 	if p.light {
 		fmt.Println("Light check: capped at ~2 Mbps payload. Not capacity.")
 	} else if p.profile == "Guard" {
