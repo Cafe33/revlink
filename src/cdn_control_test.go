@@ -20,7 +20,7 @@ import (
 )
 
 func TestCDNControlFallbackNoDirect(t *testing.T) {
-	p := pair{CDNPair: true, Split: true, Iran: "192.0.2.2", IranCF: "example.com", Until: time.Now().Add(time.Minute).Unix()}
+	p := pair{IP: "192.0.2.1", CDNPair: true, Split: true, Iran: "192.0.2.2", IranCF: "example.com", Until: time.Now().Add(time.Minute).Unix()}
 	var calls []int
 	e := p.beginCDNCapable(func(ctx context.Context, q pair) error {
 		if _, ok := ctx.Deadline(); !ok {

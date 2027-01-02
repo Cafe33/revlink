@@ -124,7 +124,7 @@ func TestArvanEveryConfiguredEdge(t *testing.T) {
 	}
 }
 func TestCDNControlAlternateConfiguredDomain(t *testing.T) {
-	p := pair{CDNPair: true, Split: true, Iran: "192.0.2.2", IranCF: "one.example", IranCDN2: "two.example", Until: time.Now().Add(time.Minute).Unix()}
+	p := pair{IP: "192.0.2.1", CDNPair: true, Split: true, Iran: "192.0.2.2", IranCF: "one.example", IranCDN2: "two.example", Until: time.Now().Add(time.Minute).Unix()}
 	var seen []controlEndpoint
 	e := p.beginCDNCapable(func(_ context.Context, q pair) error {
 		seen = append(seen, q.cdnControl)
@@ -140,7 +140,7 @@ func TestCDNControlAlternateConfiguredDomain(t *testing.T) {
 }
 
 func TestCDNOnlyNeverCallsRawControl(t *testing.T) {
-	p := pair{CDNPair: true, Split: true, Iran: "192.0.2.2", IranCF: "one.example", IranCDN2: "two.example", Until: time.Now().Add(time.Minute).Unix()}
+	p := pair{IP: "192.0.2.1", CDNPair: true, Split: true, Iran: "192.0.2.2", IranCF: "one.example", IranCDN2: "two.example", Until: time.Now().Add(time.Minute).Unix()}
 	var seen []controlEndpoint
 	e := p.beginCDNOnly(func(_ context.Context, q pair) error {
 		if q.back || q.viaCF || q.cdnControl.Port == 0 {
@@ -158,7 +158,7 @@ func TestCDNOnlyNeverCallsRawControl(t *testing.T) {
 	}
 }
 func TestCDNOnlyLegacyCodeFailsWithoutRawConnection(t *testing.T) {
-	p := pair{Split: true, Iran: "192.0.2.2", IranCF: "one.example", Until: time.Now().Add(time.Minute).Unix()}
+	p := pair{IP: "192.0.2.1", Split: true, Iran: "192.0.2.2", IranCF: "one.example", Until: time.Now().Add(time.Minute).Unix()}
 	// An old code without CDNPair cannot receive CDN control. Do not wait
 	// indefinitely or silently fall back to direct TCP.
 	e := p.beginCDNOnly(func(context.Context, pair) error { t.Fatal("unexpected network call"); return nil })
