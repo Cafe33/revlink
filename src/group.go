@@ -75,54 +75,71 @@ func (p pair) launchGroup(ctx context.Context, s selection, root, host string) (
 			return nil, errors.New("reserved port")
 		}
 	}
-	ctx, stop := context.WithCancel(ctx)
-	var runs []*live
-	for i, r := range s.Group {
+	// Validate the group before starting anything. Transient failure in one
+	// member must never tear down the other members or block their recovery.
+	for _, r := range s.Group {
 		if len(r.Group) > 0 || !validMode(r.Mode) {
-			stop()
 			return nil, errors.New("invalid member")
 		}
-		r.Ports = s.Ports
-		r.Peer = s.Peer
-		l, e := p.slot(i).launch(ctx, r, root, host)
-		if e != nil {
-			stop()
-			for _, v := range runs {
-				v.close()
-			}
-			return nil, e
-		}
-		runs = append(runs, l)
 	}
+	ctx, stop := context.WithCancel(ctx)
 	result := &live{stop, make(chan error, 1)}
 	var wg sync.WaitGroup
+	first := make(chan error, len(s.Group))
 	for i, r := range s.Group {
+		r.Ports = s.Ports
+		r.Peer = s.Peer
 		wg.Add(1)
-		go func() {
+		go func(i int, r selection) {
 			defer wg.Done()
-			r.Ports = s.Ports
-			r.Peer = s.Peer
-			l := runs[i]
-			for {
-				if l != nil {
-					<-l.done
-					l.stop()
-				}
-				select {
-				case <-ctx.Done():
-					return
-				case <-time.After(4 * time.Second):
-				}
-				var err error
-				l, err = p.slot(i).launch(ctx, r, root, host)
-				if err != nil {
-					log.Println("retry", i+1, err)
-				}
-			}
-		}()
+			superviseGroupMember(ctx, i, first, func() (*live, error) {
+				return p.slot(i).launch(ctx, r, root, host)
+			}, 4*time.Second)
+		}(i, r)
 	}
 	go func() { wg.Wait(); result.done <- nil }()
+	// The first ready member is enough to acknowledge activation. Even if
+	// every initial attempt fails, supervisors continue to recover independently.
+	for range s.Group {
+		select {
+		case <-ctx.Done():
+			return result, nil
+		case e := <-first:
+			if e == nil {
+				return result, nil
+			}
+		}
+	}
 	return result, nil
+}
+
+// Each member owns its lifetime; a failed launch or an unexpected exit
+// affects only that member. The first result is buffered by launchGroup.
+func superviseGroupMember(ctx context.Context, index int, first chan<- error, start func() (*live, error), delay time.Duration) {
+	for ctx.Err() == nil {
+		l, e := start()
+		if first != nil {
+			first <- e
+			first = nil
+		}
+		if e == nil && l != nil {
+			select {
+			case <-ctx.Done():
+				l.close()
+				return
+			case e = <-l.done:
+				l.stop()
+			}
+		}
+		if e != nil {
+			log.Printf("group route %d: %v; retrying independently", index+1, e)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(delay):
+		}
+	}
 }
 
 // A connection belongs to exactly one path. No application bytes are read before claim.
@@ -163,10 +180,15 @@ func claim(c net.Conn) bool {
 }
 
 type dispatchKey struct{}
+type dispatchQueuesKey struct{}
 
 func customerListener(ctx context.Context, port int, addr string) (net.Listener, error) {
 	if l, ok := ctx.Value(dispatchKey{}).(*lane); ok {
-		q := l.queues[port]
+		queues := l.currentQueues()
+		if v, ok := ctx.Value(dispatchQueuesKey{}).(map[int]*edgeQueue); ok {
+			queues = v
+		}
+		q := queues[port]
 		if q == nil {
 			return nil, errors.New("unknown dispatch port")
 		}
@@ -234,33 +256,36 @@ func groupEntry(ctx context.Context, root string) error {
 		for _, p := range ports {
 			l.queues[p] = newQueue()
 		}
-		child := context.WithValue(ctx, dispatchKey{}, l)
 		go l.monitor(ctx, i)
 		go pulse(ctx, l.report)
-		go func() {
-			defer func() {
-				for _, q := range l.queues {
+		go func(i int, x startData, l *lane) {
+			queues := l.queues
+			for ctx.Err() == nil {
+				child, stop := context.WithCancel(context.WithValue(context.WithValue(ctx, dispatchKey{}, l), dispatchQueuesKey{}, queues))
+				e := runLocalGroupMember(child, x)
+				stop()
+				for _, q := range queues {
 					q.Close()
 				}
-			}()
-			if nativeLink(x.Mode) {
-				cleanup, e := greStart(x.Pin, x.IP, true, x.Mode)
-				if e != nil {
-					log.Println(e)
+				if ctx.Err() != nil {
 					return
 				}
-				defer cleanup()
+				l.bad()
+				l.bad()
+				log.Printf("route %d: %v; retrying independently", i+1, e)
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(4 * time.Second):
+				}
+				nextQueues := make(map[int]*edgeQueue, len(ports))
+				for _, p := range ports {
+					nextQueues[p] = newQueue()
+				}
+				l.current.Store(&nextQueues)
+				queues = nextQueues
 			}
-			var e error
-			if x.Args[0] == "portal" {
-				e = portal(child, x.Args[1:])
-			} else {
-				e = dialDirect(child, x.Args[1:])
-			}
-			if e != nil {
-				log.Printf("route %d: %v", i+1, e)
-			}
-		}()
+		}(i, x, l)
 	}
 	slots := make(chan struct{}, 1024)
 	var dropped atomic.Uint64
@@ -301,6 +326,23 @@ func groupEntry(ctx context.Context, root string) error {
 		return e
 	}
 }
+func runLocalGroupMember(ctx context.Context, x startData) error {
+	if len(x.Args) == 0 {
+		return errors.New("missing member arguments")
+	}
+	if nativeLink(x.Mode) {
+		cleanup, e := greStart(x.Pin, x.IP, true, x.Mode)
+		if e != nil {
+			return e
+		}
+		defer cleanup()
+	}
+	if x.Args[0] == "portal" {
+		return portal(ctx, x.Args[1:])
+	}
+	return dialDirect(ctx, x.Args[1:])
+}
+
 func installGroup(p pair, rows []sample, ports []int, created ...*string) error {
 	return installGroupProgress(p, rows, ports, func(string) {}, created...)
 }

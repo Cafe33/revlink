@@ -12,6 +12,7 @@ import (
 // valid HTTPS, and an actual response from the configured RevLink origin.
 // It is only a candidate; public TLS and pinned inner TLS are always checked.
 const arvanVerifiedAlternate = "185.143.234.5"
+const arvanOtherAlternate = "185.143.233.5"
 
 // Optional operator-supplied provider-approved alternate addresses. Limit
 // the list and never enumerate or scan an entire provider address range.
@@ -31,7 +32,7 @@ func withArvanAlternates(dns, extra []string) []string {
 		seen[ip] = true
 	}
 	alternate := []string{}
-	for _, ip := range append([]string{arvanVerifiedAlternate}, extra...) {
+	for _, ip := range append([]string{arvanVerifiedAlternate, arvanOtherAlternate}, extra...) {
 		if len(alternate) >= 8 {
 			break
 		}

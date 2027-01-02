@@ -44,13 +44,13 @@ func (p pair) controlEndpoints() []controlEndpoint {
 		return nil
 	}
 	var out []controlEndpoint
-	for _, host := range []string{p.IranCF, p.IranCDN2} {
-		if host == "" {
-			continue
-		}
-		// WSS control works on both providers; prefer the known Arvan HTTPS ports.
-		for _, port := range arvanPortOrder(edgePorts) {
-			out = append(out, controlEndpoint{host, port})
+	// Alternate configured domains at each port so an unreachable first
+	// hostname never delays a healthy second hostname by a full port sweep.
+	for _, port := range arvanPortOrder(edgePorts) {
+		for _, host := range []string{p.IranCF, p.IranCDN2} {
+			if host != "" {
+				out = append(out, controlEndpoint{host, port})
+			}
 		}
 	}
 	return out
@@ -99,6 +99,11 @@ func (p pair) rawControlWSS(ctx context.Context, endpoint controlEndpoint) (net.
 		}
 		dial := websocket.Dialer{WriteBufferPool: &wsPool, WriteBufferSize: 32768, NetDialContext: q.webDial, HandshakeTimeout: 5 * time.Second, TLSClientConfig: q.edgeTLS()}
 		hdr := http.Header{"User-Agent": []string{chromeUA}, "X-Revlink-Route": []string{route}}
+		if a, ok := cx.Value(attemptKey{}).(*edgeAttempt); ok {
+			child, cancel := context.WithDeadline(cx, a.end)
+			defer cancel()
+			cx = child
+		}
 		ws, r, e := dial.DialContext(cx, "wss://"+addr+"/link?rvroute="+route, hdr)
 		if e != nil {
 			if r != nil {
@@ -138,7 +143,7 @@ func (p pair) offerCDN(ctx context.Context, endpoints []controlEndpoint, mainten
 				if chosen := selected.Load(); chosen != nil && *chosen != v {
 					return
 				}
-				child, cancel := context.WithTimeout(ctx, 6*time.Second)
+				child, cancel := context.WithTimeout(ctx, 12*time.Second)
 				dial := p.rawControlWSS
 				if f, ok := ctx.Value(controlDialKey{}).(func(context.Context, controlEndpoint) (net.Conn, error)); ok {
 					dial = f
@@ -265,7 +270,11 @@ func (p *pair) beginCDNCapable(call func(context.Context, pair) error) error {
 	fmt.Println("  Direct control unavailable / trying Iran CDN WSS pairing")
 	q.back = false
 	var faults []error
+	deniedHosts := map[string]bool{}
 	for _, v := range p.controlEndpoints() {
+		if deniedHosts[v.Host] {
+			continue
+		}
 		if time.Now().Unix() >= p.Until {
 			return errors.New("pairing expired")
 		}
@@ -277,7 +286,7 @@ func (p *pair) beginCDNCapable(call func(context.Context, pair) error) error {
 		} else {
 			faults = append(faults, fmt.Errorf("%s:%d: %w", v.Host, v.Port, e))
 			if deniedEdge(e) {
-				break
+				deniedHosts[v.Host] = true
 			}
 		}
 	}

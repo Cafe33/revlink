@@ -19,6 +19,7 @@ type lane struct {
 	delay                   atomic.Int64
 	sampled                 atomic.Int64
 	queues                  map[int]*edgeQueue
+	current                 atomic.Pointer[map[int]*edgeQueue]
 	retry                   atomic.Int64
 	streak                  atomic.Uint32
 	failed, success, probes atomic.Uint64
@@ -46,7 +47,13 @@ const (
 	downHold   = 10 * time.Minute
 )
 
-func (l *lane) probing() bool { return l.queues[0] != nil }
+func (l *lane) currentQueues() map[int]*edgeQueue {
+	if v := l.current.Load(); v != nil {
+		return *v
+	}
+	return l.queues
+}
+func (l *lane) probing() bool { return l.currentQueues()[0] != nil }
 func (l *lane) bad() {
 	n := l.streak.Add(1)
 	now := time.Now()
@@ -97,10 +104,11 @@ func obsolete(c net.Conn) bool {
 	return ok && a.state.Load() == 2
 }
 func (l *lane) dispatch(ctx context.Context, c net.Conn, port int, until time.Time) (ok, targetErr bool) {
-	q := l.queues[port]
+	queues := l.currentQueues()
+	q := queues[port]
 	override := 0
 	if q == nil && port > 0 {
-		for n, x := range l.queues {
+		for n, x := range queues {
 			if n > 0 {
 				q = x
 				override = port
@@ -110,6 +118,11 @@ func (l *lane) dispatch(ctx context.Context, c net.Conn, port int, until time.Ti
 	}
 	if q == nil || time.Until(until) <= 0 {
 		return false, false
+	}
+	select {
+	case <-q.done:
+		return false, false
+	default:
 	}
 	a := &attempt45{port: override, Conn: c, signal: make(chan bool, 1), stop: make(chan struct{}), until: until}
 	defer close(a.stop)
@@ -141,6 +154,7 @@ func (l *lane) dispatch(ctx context.Context, c net.Conn, port int, until time.Ti
 	case ok := <-a.signal:
 		return ok, a.backend.Load()
 	case <-ctx.Done():
+	case <-q.done:
 	case <-timeout.C:
 	}
 	// Only the winner may read client data. An abandoned handler must release its upstream.
@@ -206,9 +220,6 @@ nextLane:
 		if ctx.Err() != nil || time.Until(end) <= 0 {
 			return false
 		}
-		if i < n && l.retry.Load() > now && i+1 < n {
-			continue
-		}
 		if i >= n {
 			l.initGate.Do(func() { l.gate = make(chan struct{}, 4) })
 			select {
@@ -227,12 +238,6 @@ nextLane:
 			}
 		}
 		left := len(lanes) - i
-		if i < n {
-			left = n - i
-			if normal > 0 {
-				left++
-			}
-		}
 		until := time.Now().Add(time.Until(end) / time.Duration(left))
 		if l.pending.Add(1) > 128 && i+1 < n {
 			l.pending.Add(-1)

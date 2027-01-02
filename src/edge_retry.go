@@ -107,10 +107,16 @@ func tryEdges(ctx context.Context, ips []string, first int, run edgeTry) (net.Co
 		return nil, e
 	}
 	end := time.Now().Add(18 * time.Second)
+	maxAttempts := 3
+	arvan := isArvanAddresses(ips)
+	if arvan {
+		maxAttempts = len(ips)
+		end = time.Now().Add(30 * time.Second)
+	}
 	seen := map[string]bool{}
 	var last error = context.DeadlineExceeded
 	// First attempt may use an existing HTTP/2 connection or a faster TCP runner-up.
-	for i := -1; i < len(ips) && len(seen) < 3; i++ {
+	for i := -1; i < len(ips) && len(seen) < maxAttempts; i++ {
 		ip := ips[(first+max(0, i))%len(ips)]
 		if seen[ip] {
 			continue
@@ -122,7 +128,11 @@ func tryEdges(ctx context.Context, ips []string, first int, run edgeTry) (net.Co
 			break
 		}
 		if len(seen) > 0 {
-			timer := time.NewTimer(time.Duration(len(seen)) * 120 * time.Millisecond)
+			delay := time.Duration(len(seen)) * 120 * time.Millisecond
+			if arvan {
+				delay = 80 * time.Millisecond
+			}
+			timer := time.NewTimer(delay)
 			select {
 			case <-ctx.Done():
 				timer.Stop()
@@ -130,7 +140,21 @@ func tryEdges(ctx context.Context, ips []string, first int, run edgeTry) (net.Co
 			case <-timer.C:
 			}
 		}
-		att := &edgeAttempt{end: end}
+		attemptEnd := end
+		if arvan {
+			// Give later candidates a fair share of the caller's time budget,
+			// including when the first TCP connection succeeds but WSS stalls.
+			overall := end
+			if deadline, ok := ctx.Deadline(); ok && deadline.Before(overall) {
+				overall = deadline
+			}
+			budget := time.Until(overall) / time.Duration(max(1, maxAttempts-len(seen)))
+			attemptEnd = time.Now().Add(min(6*time.Second, max(500*time.Millisecond, budget)))
+			if attemptEnd.After(overall) {
+				attemptEnd = overall
+			}
+		}
+		att := &edgeAttempt{end: attemptEnd}
 		cx := context.WithValue(ctx, attemptKey{}, att)
 		cx = httptrace.WithClientTrace(cx, &httptrace.ClientTrace{GotConn: func(info httptrace.GotConnInfo) { att.record(info.Conn) }})
 		selected := ""

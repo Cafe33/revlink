@@ -11,7 +11,7 @@ import (
 func TestArvanAlternateAddresses(t *testing.T) {
 	dns := []string{"185.143.233.235", "185.143.234.235"}
 	got := withArvanAlternates(dns, []string{"185.143.234.5", "185.143.234.6", "104.16.0.1", "127.0.0.1", "bogus"})
-	want := []string{"185.143.233.235", "185.143.234.5", "185.143.234.235", "185.143.234.6"}
+	want := []string{"185.143.233.235", "185.143.234.5", "185.143.234.235", "185.143.233.5", "185.143.234.6"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatal(got)
 	}
@@ -20,7 +20,7 @@ func TestArvanAlternateAddresses(t *testing.T) {
 			t.Fatal(x)
 		}
 	}
-	if !reflect.DeepEqual(withArvanAlternates([]string{"185.143.234.5"}, nil), []string{"185.143.234.5"}) {
+	if !reflect.DeepEqual(withArvanAlternates([]string{"185.143.234.5"}, nil), []string{"185.143.234.5", "185.143.233.5"}) {
 		t.Fatal("duplicate IP")
 	}
 }
