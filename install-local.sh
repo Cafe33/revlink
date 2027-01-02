@@ -7,9 +7,9 @@ if (( EUID != 0 )); then
 fi
 
 case "$(uname -s)/$(uname -m)" in
-  Linux/x86_64) binary='revlink-v462-linux-amd64'; sha256='d7d0be2bf53f4fe555656b346afd6d5e40fcad72a64ab0ff33f489c750d92071' ;;
-  Linux/aarch64|Linux/arm64) binary='revlink-v462-linux-arm64'; sha256='0a9822ba41d6d31b99e539ca1f8bbb1f6ab770abdf5633033c443b345f124e75' ;;
-  Linux/armv7l) binary='revlink-v462-linux-armv7'; sha256='806a2dfcf9bda45b92faa28140bda736a33ae6926f4e407aeaaec1486d8ae2da' ;;
+  Linux/x86_64) binary='revlink-v462-linux-amd64'; sha256='5132e4ea96c0131377d4b7c28d190fdad8680b1e070286eaa6bee02f9148ad68' ;;
+  Linux/aarch64|Linux/arm64) binary='revlink-v462-linux-arm64'; sha256='0b3cea5bd8731029ecb8750f7d5f453de82387b16f7058e44740bbd299f951c6' ;;
+  Linux/armv7l) binary='revlink-v462-linux-armv7'; sha256='5496a7cee93266d070efd463ba0f90a7af48ea4e2d09aeaa8a797c363051fc43' ;;
   *) printf 'Unsupported platform: %s/%s\n' "$(uname -s)" "$(uname -m)" >&2; exit 1 ;;
 esac
 
