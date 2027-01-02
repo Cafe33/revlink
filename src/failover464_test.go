@@ -138,3 +138,31 @@ func TestCDNControlAlternateConfiguredDomain(t *testing.T) {
 		t.Fatal(e, seen)
 	}
 }
+
+func TestCDNOnlyNeverCallsRawControl(t *testing.T) {
+	p := pair{CDNPair: true, Split: true, Iran: "192.0.2.2", IranCF: "one.example", IranCDN2: "two.example", Until: time.Now().Add(time.Minute).Unix()}
+	var seen []controlEndpoint
+	e := p.beginCDNOnly(func(_ context.Context, q pair) error {
+		if q.back || q.viaCF || q.cdnControl.Port == 0 {
+			t.Fatal("raw control attempted")
+		}
+		seen = append(seen, q.cdnControl)
+		if q.cdnControl.Host == "two.example" {
+			return nil
+		}
+		return context.DeadlineExceeded
+	})
+	want := []controlEndpoint{{"one.example", 2096}, {"two.example", 2096}}
+	if e != nil || !reflect.DeepEqual(seen, want) {
+		t.Fatal(e, seen)
+	}
+}
+func TestCDNOnlyLegacyCodeFailsWithoutRawConnection(t *testing.T) {
+	p := pair{Split: true, Iran: "192.0.2.2", IranCF: "one.example", Until: time.Now().Add(time.Minute).Unix()}
+	// An old code without CDNPair cannot receive CDN control. Do not wait
+	// indefinitely or silently fall back to direct TCP.
+	e := p.beginCDNOnly(func(context.Context, pair) error { t.Fatal("unexpected network call"); return nil })
+	if e == nil {
+		t.Fatal("legacy code silently accepted")
+	}
+}

@@ -243,23 +243,24 @@ func (p pair) receiveCDNWith(ctx context.Context, endpoint controlEndpoint, join
 
 // Always try normal control first (short, bounded), then the existing raw
 // callback, then the configured Iran CDN. No ICMP ping is required.
-func (p *pair) beginCDNCapable(call func(context.Context, pair) error) error {
-	try := func(q pair, d time.Duration) error {
-		ctx, cancel := context.WithTimeout(context.Background(), d)
-		defer cancel()
-		err := call(ctx, q)
-		if err != nil && ctx.Err() != nil {
-			return ctx.Err()
-		}
-		return err
+func timedPairCall(call func(context.Context, pair) error, q pair, d time.Duration) error {
+	ctx, cancel := context.WithTimeout(context.Background(), d)
+	defer cancel()
+	err := call(ctx, q)
+	if err != nil && ctx.Err() != nil {
+		return ctx.Err()
 	}
-	e := try(*p, 4*time.Second)
+	return err
+}
+
+func (p *pair) beginCDNCapable(call func(context.Context, pair) error) error {
+	e := timedPairCall(call, *p, 4*time.Second)
 	if e == nil || !networkFailure(e) {
 		return e
 	}
 	q := *p
 	q.back = true
-	e = try(q, 6*time.Second)
+	e = timedPairCall(call, q, 6*time.Second)
 	if e == nil {
 		*p = q
 		return nil
@@ -268,7 +269,19 @@ func (p *pair) beginCDNCapable(call func(context.Context, pair) error) error {
 		return e
 	}
 	fmt.Println("  Direct control unavailable / trying Iran CDN WSS pairing")
+	return p.beginCDNOnly(call)
+}
+
+// The selected CDN scope attempts only explicitly configured CDN control
+// endpoints. No direct socket, callback listener or ICMP is needed.
+func (p *pair) beginCDNOnly(call func(context.Context, pair) error) error {
+	q := *p
 	q.back = false
+	q.viaCF = false
+	q.cdnControl = controlEndpoint{}
+	if p.cloud() {
+		return timedPairCall(call, q, 18*time.Second)
+	}
 	var faults []error
 	deniedHosts := map[string]bool{}
 	for _, v := range p.controlEndpoints() {
@@ -279,7 +292,7 @@ func (p *pair) beginCDNCapable(call func(context.Context, pair) error) error {
 			return errors.New("pairing expired")
 		}
 		q.cdnControl = v
-		if e := try(q, 14*time.Second); e == nil {
+		if e := timedPairCall(call, q, 14*time.Second); e == nil {
 			*p = q
 			fmt.Printf("  Paired via Iran CDN WSS:%d / no direct connection required\n", v.Port)
 			return nil
@@ -294,12 +307,15 @@ func (p *pair) beginCDNCapable(call func(context.Context, pair) error) error {
 		q.cdnControl = controlEndpoint{}
 		q.viaCF = true
 		q.domainName = q.FallbackHost
-		if err := try(q, 18*time.Second); err == nil {
+		if err := timedPairCall(call, q, 18*time.Second); err == nil {
 			*p = q
 			return nil
 		} else {
 			faults = append(faults, err)
 		}
+	}
+	if len(faults) == 0 {
+		return errors.New("CDN-only pairing needs a fresh Kharej code with CDN control support (RevLink 4.6.3 or later), or a configured Kharej CDN backup")
 	}
 	return fmt.Errorf("no authenticated control route: %w", errors.Join(faults...))
 }

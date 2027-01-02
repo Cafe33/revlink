@@ -62,6 +62,15 @@ func networkFailure(e error) bool {
 	var op *net.OpError
 	return errors.Is(e, io.EOF) || errors.Is(e, io.ErrUnexpectedEOF) || errors.Is(e, syscall.ECONNRESET) || errors.Is(e, syscall.EPIPE) || errors.Is(e, context.DeadlineExceeded) || errors.As(e, &op) && (op.Op == "dial" || op.Timeout())
 }
+func (p *pair) beginScope(scope probeScope) error {
+	if scope == probeCDN {
+		fmt.Println("  CDN-only pairing / no direct TCP or ICMP required")
+		return p.beginCDNOnly(func(ctx context.Context, q pair) error {
+			return q.callCtx(ctx, selection{Mode: "pause"})
+		})
+	}
+	return p.begin()
+}
 func (p *pair) begin() error {
 	if p.CDNPair {
 		return p.beginCDNCapable(func(ctx context.Context, q pair) error { return q.callCtx(ctx, selection{Mode: "pause"}) })

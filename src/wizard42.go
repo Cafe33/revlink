@@ -304,13 +304,15 @@ func (m *menuReader) joinWith(old *record) error {
 	if e != nil {
 		return e
 	}
-	if e = p.begin(); e != nil {
-		return fmt.Errorf("pairing: %w", e)
-	}
 	p.domainName = name
+	// Scope comes before network I/O: CDN-only must never depend on a direct
+	// TCP or ICMP check. A fresh CDN-capable code is required on older peers.
 	scope, yes, e := m.chooseProbeScope(p.probes(name))
 	if e != nil || !yes {
 		return e
+	}
+	if e = p.beginScope(scope); e != nil {
+		return fmt.Errorf("pairing: %w", e)
 	}
 	chosen, yes, e := p.ranking(m, name, scope)
 	if e != nil || !yes {
